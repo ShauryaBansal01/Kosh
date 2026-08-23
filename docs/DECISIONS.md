@@ -26,3 +26,38 @@ Build-window choice. SQLite serialises writes, so concurrency guards are belt-an
 
 **D8 — Statutory logic is decision support, not tax advice**
 Section 43B(h) has edge cases: GST treatment, trader exclusion, deemed-acceptance disputes. System flags deadline and exposure; human decides. ITC reversal never automated.
+
+**D9 — TypeScript 6, not 7**
+Next.js 15 refuses to build against TypeScript 7: the native compiler drops the
+JavaScript compiler API that Next uses for config loading and type checking. The
+choice was TS 7 + Next 16, or TS 6 + Next 15. CLAUDE.md fixes Next 15, so
+TypeScript moves. Cost: no native-compiler speedup on typecheck.
+
+**D10 — Percentages are integer basis points**
+D1 removed floats from money; the same argument applies to every ratio the ledger
+stores. `varianceBps`, `aiConfidenceBps`, `hurdleOverrideBps` are integers 0–10000.
+A tolerance band compared as a float manufactures the same false breaks D1 rules out,
+and confidence calibration buckets must be exact to be reportable. Cost: divide by 100
+at every display boundary.
+
+**D11 — Paise stored as Int, capped at Int32**
+SQLite stores 8-byte integers, but Prisma's `Int` is 32-bit and Postgres would enforce
+it. Ceiling is ₹2,14,74,836.47 per stored value. Aggregates are computed in JS Numbers
+(safe to 2^53) and never stored, so only a single journal line could breach it.
+`money.ts` will assert the bound and throw rather than truncate. Cost: a hard limit on
+any one posted line, asserted loudly instead of discovered silently.
+
+**D12 — Three additions to the §6 data model**
+`POLine.description` / `InvoiceLine.description` — §6 lists only `sku`, but the
+description-mismatch cases that make the AI load-bearing (CONTEXT.md) cannot exist
+without differing vendor wording to compare.
+`InvoiceLine.poLineId` nullable — the invoice-line-to-PO-line match is an *output* of
+matching, not an input. Null means unmatched, which is a state the loop must represent.
+`Period` — §6 omits it, but §7 step 2 routes around locked periods and Gate 6 blocks
+close on a non-zero trial balance. The lock needs somewhere to live.
+
+**D13 — Generated Prisma client is gitignored, rebuilt on postinstall**
+Prisma 7 emits TypeScript source rather than compiled JS, so a committed client would
+be ~40 files of generated code in every diff. `postinstall: prisma generate` rebuilds
+it, which is what makes `npm i && npm run db:reset` work on a fresh clone. Cost: the
+repo does not typecheck until dependencies are installed.
