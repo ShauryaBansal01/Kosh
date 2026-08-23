@@ -1,0 +1,409 @@
+// Kosh data model — ARCHITECTURE.md §6.
+// Money is integer paise everywhere. Percentages are integer basis points.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+// ─────────────────────────── enums ───────────────────────────
+
+enum MsmeCategory {
+  MICRO
+  SMALL
+  MEDIUM
+  NONE
+  TRADER
+}
+
+enum PoStatus {
+  OPEN
+  CLOSED
+  EXPIRED
+  CANCELLED
+}
+
+enum AccrualClass {
+  EVENT
+  SYSTEMATIC
+  ESTIMATE
+}
+
+enum JournalSource {
+  OPENING_BALANCE
+  GRN_ACCEPTED
+  INVOICE_RECEIVED
+  TRIAGE_APPLY
+  ACCRUAL_DAILY
+  ACCRUAL_WEEKLY
+  ACCRUAL_MONTHLY
+  PAYMENT
+  OVERPAYMENT
+  REVERSAL
+}
+
+enum PeriodStatus {
+  OPEN
+  LOCKED
+}
+
+enum ResidualStatus {
+  CLEARED
+  STRANDED
+  RESOLVED
+}
+
+enum ExceptionType {
+  PRICE_VARIANCE
+  QTY_VARIANCE_SHORT
+  QTY_VARIANCE_OVER
+  TAX_MISMATCH
+  TOTAL_MISMATCH
+  UNAUTHORISED_LINE
+  MISSING_PO
+  EXPIRED_PO
+  MISSING_GRN
+  DUPLICATE_INVOICE
+}
+
+enum Severity {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum VerifierResult {
+  NOT_RUN
+  PASS
+  REJECT
+}
+
+enum Resolution {
+  AUTO
+  HUMAN
+  UNRESOLVED
+}
+
+enum Cadence {
+  DAILY
+  WEEKLY
+  MONTHLY
+}
+
+enum PayableStatus {
+  PENDING
+  SCHEDULED
+  BLOCKED
+  PAYING
+  PAID
+  CANCELLED
+}
+
+enum AttemptStatus {
+  CREATED
+  SUBMITTED
+  CONFIRMED
+  REJECTED
+  INDETERMINATE
+}
+
+enum DebitNoteStatus {
+  OPEN
+  PARTIALLY_APPLIED
+  CLOSED
+  WRITTEN_OFF
+}
+
+enum Actor {
+  SYSTEM
+  HUMAN
+  AI_PROPOSED
+}
+
+// ─────────────────────────── masters ───────────────────────────
+
+model Vendor {
+  id                  String       @id @default(cuid())
+  name                String
+  gstin               String       @unique
+  creditDays          Int
+  msmeStatus          Boolean
+  msmeCategory        MsmeCategory
+  hasWrittenAgreement Boolean
+  hurdleOverrideBps   Int?
+
+  purchaseOrders PurchaseOrder[]
+  invoices       Invoice[]
+  debitNotes     DebitNote[]
+}
+
+model PurchaseOrder {
+  id         String   @id @default(cuid())
+  poNumber   String   @unique
+  vendorId   String
+  orderDate  DateTime
+  validUntil DateTime
+  status     PoStatus
+
+  vendor   Vendor    @relation(fields: [vendorId], references: [id])
+  lines    POLine[]
+  grns     Grn[]
+  invoices Invoice[]
+}
+
+model POLine {
+  id          String @id @default(cuid())
+  poId        String
+  lineNo      Int
+  sku         String
+  description String
+  commodity   String
+  qty         Int
+  ratePaise   Int
+  amountPaise Int
+
+  po           PurchaseOrder @relation(fields: [poId], references: [id])
+  grnLines     GrnLine[]
+  invoiceLines InvoiceLine[]
+  residual     GrIrResidual?
+
+  @@unique([poId, lineNo])
+}
+
+model Grn {
+  id              String   @id @default(cuid())
+  grnNumber       String   @unique
+  poId            String
+  acceptanceDate  DateTime // drives the statutory clock
+  partialDelivery Boolean
+
+  po    PurchaseOrder @relation(fields: [poId], references: [id])
+  lines GrnLine[]
+}
+
+model GrnLine {
+  id          String @id @default(cuid())
+  grnId       String
+  poLineId    String
+  qtyReceived Int
+  qtyDamaged  Int
+
+  grn    Grn    @relation(fields: [grnId], references: [id])
+  poLine POLine @relation(fields: [poLineId], references: [id])
+
+  @@unique([grnId, poLineId])
+}
+
+model Invoice {
+  id            String   @id @default(cuid())
+  invoiceNumber String
+  vendorId      String
+  poId          String?
+  invoiceDate   DateTime
+  creditDays    Int
+  subtotalPaise Int
+  taxPaise      Int
+  totalPaise    Int
+
+  vendor      Vendor         @relation(fields: [vendorId], references: [id])
+  po          PurchaseOrder? @relation(fields: [poId], references: [id])
+  lines       InvoiceLine[]
+  payable     Payable?
+  groundTruth GroundTruth?
+
+  @@unique([vendorId, invoiceNumber])
+}
+
+model InvoiceLine {
+  id          String @id @default(cuid())
+  invoiceId   String
+  lineNo      Int
+  sku         String
+  description String
+  qty         Int
+  ratePaise   Int
+  amountPaise Int
+  poLineId    String? // null until the matcher links it — semantic matching fills this
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id])
+  poLine  POLine? @relation(fields: [poLineId], references: [id])
+
+  @@unique([invoiceId, lineNo])
+}
+
+// ─────────────────────────── ledger ───────────────────────────
+
+model Period {
+  periodKey String       @id
+  status    PeriodStatus
+  closedAt  DateTime?
+}
+
+model JournalEntry {
+  id             String        @id @default(cuid())
+  entryDate      DateTime
+  periodKey      String
+  source         JournalSource
+  accrualClass   AccrualClass
+  idempotencyKey String        @unique
+  journalRef     String?       @unique
+  reversalOfId   String?       @unique
+  reversesOnDate DateTime?
+  lateDiscovered Boolean       @default(false)
+  memo           String
+  createdAt      DateTime      @default(now())
+
+  reversalOf JournalEntry? @relation("Reversal", fields: [reversalOfId], references: [id])
+  reversedBy JournalEntry? @relation("Reversal")
+  lines      JournalLine[]
+
+  @@index([periodKey])
+  @@index([entryDate])
+}
+
+model JournalLine {
+  id          String  @id @default(cuid())
+  entryId     String
+  accountCode String
+  debitPaise  Int
+  creditPaise Int
+  vendorId    String?
+  poLineId    String?
+
+  entry JournalEntry @relation(fields: [entryId], references: [id])
+
+  @@index([entryId])
+  @@index([accountCode])
+}
+
+// ─────────────────────────── GR/IR spine ───────────────────────────
+
+model GrIrResidual {
+  id              String         @id @default(cuid())
+  poLineId        String         @unique
+  expectedPaise   Int
+  invoicedPaise   Int
+  residualPaise   Int
+  varianceBps     Int
+  status          ResidualStatus
+  firstStrandedAt DateTime?
+
+  poLine     POLine            @relation(fields: [poLineId], references: [id])
+  exceptions ExceptionRecord[]
+}
+
+model ExceptionRecord {
+  id              String         @id @default(cuid())
+  grIrResidualId  String
+  type            ExceptionType
+  severity        Severity
+  aiProposedType  ExceptionType?
+  aiConfidenceBps Int?
+  verifierResult  VerifierResult @default(NOT_RUN)
+  resolution      Resolution     @default(UNRESOLVED)
+  reason          String
+  evidenceHash    String
+  createdAt       DateTime       @default(now())
+
+  residual GrIrResidual @relation(fields: [grIrResidualId], references: [id])
+
+  @@index([grIrResidualId])
+}
+
+// ─────────────────────────── accrual ───────────────────────────
+
+model AccrualWatermark {
+  id             String   @id @default(cuid())
+  sourceType     String
+  cadence        Cadence
+  accruedThrough DateTime
+
+  @@unique([sourceType, cadence])
+}
+
+// ─────────────────────────── payment ───────────────────────────
+
+model Payable {
+  id               String        @id @default(cuid())
+  invoiceId        String        @unique
+  amountPaise      Int
+  creditDueDate    DateTime
+  statutoryDueDate DateTime?
+  scheduledPayDate DateTime?
+  netAmountPaise   Int
+  status           PayableStatus
+
+  invoice      Invoice                @relation(fields: [invoiceId], references: [id])
+  attempts     PaymentAttempt[]
+  applications DebitNoteApplication[]
+}
+
+model PaymentAttempt {
+  id             String        @id @default(cuid())
+  payableId      String
+  idempotencyKey String        @unique
+  status         AttemptStatus
+  attemptCount   Int           @default(1)
+  providerRef    String?
+  createdAt      DateTime      @default(now())
+
+  payable Payable @relation(fields: [payableId], references: [id])
+
+  @@index([payableId])
+}
+
+// ─────────────────────────── netting ───────────────────────────
+
+model DebitNote {
+  id              String          @id @default(cuid())
+  vendorId        String
+  sourcePaymentId String?
+  facePaise       Int
+  appliedPaise    Int             @default(0)
+  status          DebitNoteStatus
+  createdAt       DateTime        @default(now())
+
+  vendor       Vendor                 @relation(fields: [vendorId], references: [id])
+  applications DebitNoteApplication[]
+}
+
+model DebitNoteApplication {
+  id          String @id @default(cuid())
+  debitNoteId String
+  payableId   String
+  amountPaise Int
+
+  debitNote DebitNote @relation(fields: [debitNoteId], references: [id])
+  payable   Payable   @relation(fields: [payableId], references: [id])
+
+  @@unique([debitNoteId, payableId])
+}
+
+// ─────────────────────────── audit + truth ───────────────────────────
+
+model AuditEvent {
+  id         String   @id @default(cuid())
+  entityType String
+  entityId   String
+  action     String
+  actor      Actor
+  reason     String
+  inputHash  String
+  payload    String // JSON — SQLite has no native Json type
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, entityId])
+}
+
+/// Test and metrics only. A test fails the build if /src/services or /src/ai imports this.
+model GroundTruth {
+  id                   String @id @default(cuid())
+  invoiceId            String @unique
+  plantedDiscrepancies String // JSON
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id])
+}

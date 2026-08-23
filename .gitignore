@@ -1,0 +1,16 @@
+node_modules/
+.next/
+out/
+*.db
+*.db-journal
+prisma/*.db
+.env
+.env.local
+coverage/
+*.tsbuildinfo
+
+/src/generated/prisma
+
+# generated Prisma client — rebuilt by the postinstall script
+src/generated/
+next-env.d.ts

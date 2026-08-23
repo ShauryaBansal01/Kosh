@@ -1,0 +1,247 @@
+flowchart TD
+
+%% ======================= L4 · SOURCES =======================
+    subgraph SRC["L4 · Sources"]
+        S1["Synthetic generator<br/>seeded · reproducible"]
+        S2["PO · GRN · Invoice<br/>50+ record batches"]
+        S3["Vendor discount offers"]
+        S4["GROUND TRUTH labels<br/>test-only · import-blocked"]
+        S1 --> S2
+        S1 --> S3
+        S1 --> S4
+    end
+
+    S2 --> IN1
+    S3 --> SC5
+
+%% ======================= L5 · INGESTION =======================
+    subgraph ING["L5 · Ingestion"]
+        IN1["Normalise · integer paise"] --> IN2{"Schema + referential<br/>integrity?"}
+        IN2 -->|"fail"| IN3["Quarantine<br/>never partial-post"]
+    end
+
+    IN2 -->|"pass"| LP
+
+%% ======================= L1 · LEDGER CORE =======================
+    subgraph LED["L1 · Ledger Core · ledger.post is the ONLY writer"]
+        LP["Journal proposal"] --> LP1{"Σ debits = Σ credits?"}
+        LP1 -->|"no"| LPX["Reject · invariant breach · alert"]
+        LP1 -->|"yes"| LP2{"Target period open?"}
+        LP2 -->|"no"| LP3["Route to next open period<br/>flag late-discovered"]
+        LP2 -->|"yes"| LP4{"Idempotency key seen?"}
+        LP4 -->|"yes"| LP5["No-op · return prior entry"]
+        LP4 -->|"no"| LP6["INSERT immutable journal"]
+        LP3 --> LP6
+        LP6 --> LP7{"Class = ESTIMATE?"}
+        LP7 -->|"yes"| LP8["Insert auto-reversal<br/>SAME TRANSACTION<br/>dated period-end + 1"]
+        LP7 -->|"no · EVENT/SYSTEMATIC"| LP9["No reversal"]
+        LP8 --> LP10["Advance watermark<br/>same transaction"]
+        LP9 --> LP10
+        LP10 --> LP11["Write AuditEvent"]
+    end
+
+    LP6 --> EV
+
+%% ======================= L2 · GR/IR SPINE =======================
+    subgraph GRIR["L2 · GR/IR RECONCILIATION ★ THE ONE LOOP"]
+        EV{"Event type"}
+        EV -->|"GRN accepted"| GR1["Dr Expense/Inventory<br/>Cr GR/IR Clearing 2100"]
+        EV -->|"Invoice received"| GR2["Dr GR/IR Clearing 2100<br/>Cr Accounts Payable 2000"]
+        GR1 --> GR3["Residual per PO line<br/>expected vs invoiced"]
+        GR2 --> GR3
+        GR3 --> GR4{"Within commodity<br/>tolerance band?"}
+        GR4 -->|"yes"| GR5["CLEARED · nets to zero"]
+        GR4 -->|"no"| GR6["STRANDED<br/>aging register"]
+    end
+
+    GR6 --> TR1
+    GR2 --> PB1
+
+%% ======================= L2 · AI TRIAGE =======================
+    subgraph TRI["L2 · AI Triage ★ propose · verify · apply"]
+        TR1["Deterministic evidence bundling<br/>PO+GRN+invoice line · tolerance band<br/>vendor variance history"]
+        TR1 --> TR2["LLM · structured output only<br/>type · rationale · confidence<br/>NO db access · NO sql"]
+        TR2 --> TR3["VERIFIER · zero LLM"]
+        TR3 --> TR4{"Valid enum?"}
+        TR4 -->|"no"| TRX["Reject · log defect"]
+        TR4 -->|"yes"| TR5{"Figures present<br/>in bundle?"}
+        TR5 -->|"no"| TRX
+        TR5 -->|"yes"| TR6{"Independent recompute<br/>agrees?"}
+        TR6 -->|"no"| TRX
+        TR6 -->|"yes"| TR7{"Confidence ≥ threshold<br/>AND amount ≤ limit?"}
+        TR7 -->|"no"| TR8["Human queue<br/>proposal as suggestion"]
+        TRX --> TR8
+        TR8 --> TR9["Accept · amend · reject"]
+        TR7 -->|"yes"| TR10["APPLIER · deterministic"]
+        TR9 --> TR10
+    end
+
+    TR10 --> LP
+
+%% ======================= L3 · ACCRUAL ENGINE =======================
+    subgraph ACR["L3 · Accrual Engine · single-owner + watermarks"]
+        AC0{"Cadence"}
+        AC0 -->|"DAILY 02:00"| AC1["GR/IR event accruals · EVENT<br/>prepaid amortisation · SYSTEMATIC<br/>neither reverses"]
+        AC0 -->|"WEEKLY Mon"| AC2["Part-period recurring · ESTIMATE<br/>rebate receivable · ESTIMATE<br/>GR/IR aging over 7 days"]
+        AC0 -->|"MONTHLY close"| AC3["Sweep incurred-not-invoiced<br/>only sources behind watermark"]
+        AC1 --> AC4["ledger.post"]
+        AC2 --> AC4
+        AC3 --> AC4
+        AC4 --> AC5["Trial balance snapshot"]
+        AC5 --> AC6{"= zero?"}
+        AC6 -->|"no"| AC7["BLOCK CLOSE<br/>surface imbalance"]
+        AC6 -->|"yes"| AC8["LOCK PERIOD<br/>enforced at write layer"]
+    end
+
+    GR5 --> AC0
+    GR6 --> AC0
+    AC4 -.-> LP
+
+%% ======================= L2 · SCHEDULING =======================
+    subgraph SCH["L2 · Scheduling · constrained optimisation"]
+        PB1["Payable created"] --> SC1["DUAL CLOCK"]
+        SC1 --> SC2["creditDueDate<br/>invoiceDate + creditDays"]
+        SC1 --> SC3["statutoryDueDate · MSME<br/>15 or 45 days<br/>FROM GRN ACCEPTANCE"]
+        SC2 --> SC4["latestLegalPayDate<br/>= earlier of the two"]
+        SC3 --> SC4
+        SC4 --> SC5{"Live discount offer?"}
+        SC5 -->|"yes"| SC6["APR = d/(1−d) × 365/daysEarly"]
+        SC6 --> SC7{"APR > hurdle rate?"}
+        SC7 -->|"yes"| SC8{"Disbursable headroom<br/>covers it post-buffer?"}
+        SC8 -->|"yes"| SC9["payDate = offer date"]
+        SC8 -->|"no"| SC10["Defer · requeue offer"]
+        SC5 -->|"no"| SC11["payDate = latestLegal"]
+        SC7 -->|"no"| SC11
+        SC10 --> SC11
+        SC9 --> NET0
+        SC11 --> NET0
+    end
+
+%% ======================= L2 · NETTING =======================
+    subgraph NTG["L2 · Netting · apply open debit notes"]
+        NET0{"Open debit notes<br/>for this vendor?"}
+        NET0 -->|"no"| NET5["netAmount = gross"]
+        NET0 -->|"yes"| NET1["CAS claim debit notes"]
+        NET1 --> NET2{"Advance ≥ payable?"}
+        NET2 -->|"yes"| NET3["Full offset · no cash moves"]
+        NET2 -->|"no"| NET4["Partial offset<br/>netAmount = gross − advance"]
+        NET3 --> NET6
+        NET4 --> NET6["DebitNoteApplication row<br/>UNIQUE(debitNoteId, payableId)<br/>Σ applications ≤ face"]
+        NET6 --> NET5
+    end
+
+    NET5 --> CMP
+
+%% ======================= COMPLIANCE GATE =======================
+    CMP{"payDate exceeds<br/>statutoryDueDate?"}
+    CMP -->|"yes"| CMP1["BLOCK · compute deduction at risk<br/>+ interest at 3× RBI bank rate<br/>FORCE to statutory date"]
+    CMP -->|"no"| CMP2["Compliant"]
+    CMP1 --> APP
+    CMP2 --> APP{"Above approval<br/>threshold?"}
+    APP -->|"yes"| APP1["Human gate · full rationale"]
+    APP -->|"no"| APP2["Auto-schedule"]
+    APP1 --> APP2
+
+%% ======================= L2 · PAYMENT EXECUTION =======================
+    subgraph EXE["L2 · Payment Execution · at-least-once into idempotent sink"]
+        APP2 --> EX1["CAS claim<br/>UPDATE WHERE status='SCHEDULED'<br/>affected rows must = 1"]
+        EX1 --> EX2["Deterministic key<br/>sha256(payableId|date|NET amount)"]
+        EX2 --> EX3["Partial unique index<br/>one live attempt per payable"]
+        EX3 --> EX4["Submit payout"]
+        EX4 --> EX5{"Provider response"}
+        EX5 -->|"2xx"| EX6["CONFIRMED"]
+        EX5 -->|"4xx decline"| EX7["REJECTED"]
+        EX5 -->|"timeout / 5xx"| EX8["INDETERMINATE"]
+        EX8 --> EX9["PROBE by idempotency key<br/>NEVER re-send the payout"]
+        EX9 --> EX6
+        EX9 --> EX7
+        EX6 --> EX10["ledger.post<br/>Dr AP · Cr Bank<br/>unique on journalRef<br/>ONLY after confirmation"]
+        EX10 --> EX11["PAID · record discount captured"]
+    end
+
+    EX10 --> LP
+    EX11 --> REC
+
+%% ======================= OVERPAYMENT RECOVERY =======================
+    subgraph OVP["L2 · Overpayment Recovery"]
+        REC["Reconcile vs provider<br/>settlement report · hourly"]
+        REC --> OV1{"Overpaid?<br/>paid > true liability"}
+        OV1 -->|"no"| OV2["Matched · closed"]
+        OV1 -->|"yes"| OV3{"Above materiality floor?"}
+        OV3 -->|"no"| OV4["Rounding tolerance · log only"]
+        OV3 -->|"yes"| OV5["Dr Vendor Advances 1300<br/>Cr Expense / GR/IR"]
+        OV5 --> OV6["Raise DebitNote · OPEN"]
+        OV6 --> OV7["Advances aging register"]
+        OV7 --> OV8{"Vendor credit note<br/>received?"}
+        OV8 -->|"yes"| OV9["Record CN · flag ITC reversal<br/>HUMAN · never automated"]
+        OV8 -->|"no"| OV10{"Aged past<br/>write-off threshold?"}
+        OV10 -->|"no"| OV7
+        OV10 -->|"yes"| OV11["Write-off proposal<br/>HUMAN APPROVAL REQUIRED"]
+    end
+
+    OV6 --> NET0
+    OV9 --> NET0
+    OV5 -.-> LP
+
+%% ======================= L2 · Q&A LAYER =======================
+    subgraph QA["L2 · Conversational Layer · LLM routes, ledger computes"]
+        Q1["Controller question"] --> Q2["Intent classification"]
+        Q2 --> Q3{"Maps to catalogued<br/>query function?"}
+        Q3 -->|"no"| Q4["Decline · offer nearest<br/>supported question"]
+        Q3 -->|"yes"| Q5["Bind typed params<br/>ALLOWLIST · no generated SQL"]
+        Q5 --> Q6["Ledger executes<br/>ALL arithmetic server-side"]
+        Q6 --> Q7["Typed result + chartHint"]
+        Q7 --> Q8["LLM narrates result only"]
+        Q8 --> Q9{"PROVENANCE GATE<br/>every figure traceable?"}
+        Q9 -->|"no"| Q10["Suppress · log defect"]
+        Q9 -->|"yes"| Q11["Render chart + narrative"]
+    end
+
+    subgraph CAT["Query catalogue · 12 typed functions"]
+        CT["getTrialBalance · getAccountBalance<br/>getGrIrAging · getPayablesSchedule<br/>getCashPosition · getCashProjection<br/>★ getDisbursableCapacity<br/>getVendorExposure · getAccrualAccuracy<br/>getExpenseByAccount · getDiscountOpportunities<br/>★ getStatutoryExposure"]
+    end
+
+    Q5 --> CT
+    CT --> DB[("Ledger DB")]
+    LP6 --> DB
+
+%% ======================= MEASUREMENT =======================
+    subgraph MET["Measurement ★ what is judged"]
+        M1["GR/IR CLEARANCE RATE = match rate<br/>auto / human / UNRESOLVED"]
+        M2["Exception list published by type"]
+        M3["AI precision + recall vs ground truth"]
+        M4["CONFIDENCE CALIBRATION"]
+        M5["AI FALSE-POSITIVE COST in ₹<br/>recovered via debit notes"]
+        M6["Accrual accuracy · estimate vs actual"]
+        M7["Discount captured + deduction preserved"]
+        M8["Q&A eval · 40 golden questions in CI"]
+        M9["INVARIANTS: TB=0 · ≤1 confirmed attempt<br/>crash-restart = single payment<br/>Σ applications ≤ face"]
+    end
+
+    GR5 -.-> M1
+    GR6 -.-> M2
+    TR10 -.-> M3
+    TR2 -.-> M4
+    OV6 -.-> M5
+    AC4 -.-> M6
+    EX11 -.-> M7
+    Q11 -.-> M8
+
+    AUD["APPEND-ONLY AUDIT TRAIL<br/>actor SYSTEM | HUMAN | AI_PROPOSED<br/>reason · inputHash"]
+    LP11 -.-> AUD
+    TR10 -.-> AUD
+    APP2 -.-> AUD
+    EX11 -.-> AUD
+    OV6 -.-> AUD
+
+%% ======================= STYLING =======================
+    classDef spine fill:#0b3d2e,stroke:#1db954,stroke-width:3px,color:#ffffff
+    classDef measure fill:#3d2e0b,stroke:#ffb020,stroke-width:3px,color:#ffffff
+    classDef guard fill:#3d0b1e,stroke:#ff4d6d,stroke-width:2px,color:#ffffff
+    classDef truth fill:#1a2f4d,stroke:#4a9eff,stroke-width:2px,color:#ffffff
+
+    class EV,GR1,GR2,GR3,GR4,GR5,GR6 spine
+    class TR1,TR2,TR3,TR10 spine
+    class M1,M2,M3,M4,M5,M6,M7,M8,M9 measure
+    class LP1,LP2,LP4,LP7,TR6,AC6,CMP,Q9,EX9,OV3,OV11 guard
+    class S4,AUD truth
