@@ -88,11 +88,17 @@ function precondition(type: ExceptionType, bundle: EvidenceBundle): string | nul
         : `billed ${billedQty} is not below accepted ${order.acceptedQty}`;
 
     case "TAX_MISMATCH":
+      // The expected figure is computed by code and carried in the bundle, so
+      // this is checkable after all — a claim of mis-stated tax against a tax
+      // that reconciles is as impossible as any other precondition breach.
+      return Math.abs(bundle.taxCheck.differencePaise) > 100
+        ? null
+        : "the tax billed matches the tax the line mix attracts";
+
     case "DUPLICATE_INVOICE":
-      // Neither is decidable from a single-exception bundle: the tax due depends
-      // on the full line mix, and a duplicate is only visible against the rest of
-      // the batch. Both are checked by the rule engine upstream instead of here.
-      return null;
+      return bundle.duplicateOf !== null
+        ? null
+        : "no other invoice on this order carries the same total";
   }
 }
 

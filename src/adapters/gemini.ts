@@ -11,13 +11,31 @@
 
 const ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models";
 
-export const GEMINI_MODEL = "gemini-3.7-flash";
+export const GEMINI_MODEL = "gemini-3.1-flash-lite";
 
-/** USD per 1M tokens. Thinking tokens bill as output. */
-export const PRICING = {
-  inputPerMillionUsd: 0.75,
-  outputPerMillionUsd: 3.75,
-} as const;
+type Rate = { readonly inputPerMillionUsd: number; readonly outputPerMillionUsd: number };
+
+/**
+ * USD per 1M tokens, from ai.google.dev/gemini-api/docs/pricing, checked
+ * 2026-08-25. Thinking tokens bill as output even though they never appear in
+ * the response, so the cost figure must include them or it understates.
+ */
+export const PRICING: Readonly<Record<string, Rate>> = {
+  "gemini-3.5-flash-lite": { inputPerMillionUsd: 0.3, outputPerMillionUsd: 2.5 },
+  "gemini-3.1-flash-lite": { inputPerMillionUsd: 0.25, outputPerMillionUsd: 1.5 },
+  "gemini-3.5-flash": { inputPerMillionUsd: 1.5, outputPerMillionUsd: 9.0 },
+  "gemini-3.6-flash": { inputPerMillionUsd: 0.75, outputPerMillionUsd: 3.75 },
+  "gemini-3.7-flash": { inputPerMillionUsd: 0.75, outputPerMillionUsd: 3.75 },
+  "gemini-2.5-flash": { inputPerMillionUsd: 0.3, outputPerMillionUsd: 2.5 },
+};
+
+export function rateFor(model: string): Rate {
+  const rate = PRICING[model];
+  if (rate === undefined) {
+    throw new Error(`gemini: no published rate on file for "${model}" — cost would be a guess`);
+  }
+  return rate;
+}
 
 export type JsonSchema = Record<string, unknown>;
 
@@ -39,11 +57,11 @@ export type GeminiOptions = {
   readonly maxAttempts?: number;
 };
 
-export function costUsd(usage: GeminiUsage): number {
-  const input = (usage.promptTokens / 1_000_000) * PRICING.inputPerMillionUsd;
-  // Thinking is billed as output even though it never appears in the response.
+export function costUsd(usage: GeminiUsage, model: string = GEMINI_MODEL): number {
+  const rate = rateFor(model);
+  const input = (usage.promptTokens / 1_000_000) * rate.inputPerMillionUsd;
   const output =
-    ((usage.outputTokens + usage.thinkingTokens) / 1_000_000) * PRICING.outputPerMillionUsd;
+    ((usage.outputTokens + usage.thinkingTokens) / 1_000_000) * rate.outputPerMillionUsd;
   return input + output;
 }
 
@@ -52,11 +70,15 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const RETRYABLE = new Set([429, 500, 502, 503, 504]);
 
 /**
- * Requests are paced rather than fired in a burst. The account's limit is per
- * minute, so eight concurrent calls trip it instantly however patient the retry
- * afterwards — spacing the starts is what actually keeps us under it.
+ * Requests are paced rather than fired in a burst.
+ *
+ * The free tier allows 15 requests per minute per model (quotaId
+ * GenerateRequestsPerMinutePerProjectPerModel-FreeTier, read off a 429). This
+ * spacing is 13/min, deliberately under it: exceeding the limit and relying on
+ * the retry costs a 9-second penalty per breach, so pacing correctly is far
+ * faster than pacing fast and apologising.
  */
-const MIN_REQUEST_INTERVAL_MS = 1_500;
+const MIN_REQUEST_INTERVAL_MS = 4_600;
 let nextSlot = 0;
 
 async function takeSlot(): Promise<void> {

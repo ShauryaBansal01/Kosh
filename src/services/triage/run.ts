@@ -16,7 +16,10 @@ import { verify, type Verdict } from "../../ai/verifier";
 import type { Proposal, TriageAgent } from "../../ai/triage-agent";
 import { applyResolution, autoAppliable, type ApplyPolicy } from "./applier";
 import { buildEvidence, hashEvidence, type EvidenceBundle } from "./evidence";
+import { findDuplicates } from "../grir/evaluate";
 import type { EvaluableInvoice, EvaluablePo, ExceptionDraft } from "../grir/evaluate";
+import { applyBps, paise } from "../../domain/money";
+import { SERVICE_GST_BPS } from "../../domain/gst";
 import { bandFor, type GrIrPolicy } from "../grir/policy";
 import type { Residual } from "../grir/residual";
 import type { Batch, Evaluation } from "../grir/run";
@@ -62,6 +65,14 @@ export function buildJobs(
   const invoiceById = new Map(batch.invoices.map((invoice) => [invoice.id, invoice]));
   const jobs: Job[] = [];
 
+  // The twin invoice, by number. Without this in the bundle a duplicate is
+  // unidentifiable by construction — the model would be asked to spot a repeat
+  // while being shown only one of the pair.
+  const duplicateOfNumber = findDuplicates(batch.invoices);
+  const invoiceByNumber = new Map(
+    batch.invoices.map((invoice) => [`${invoice.vendorId}|${invoice.invoiceNumber}`, invoice]),
+  );
+
   // How often this vendor has been wrong before — bounded, and computed by code.
   const exceptionsByVendor = new Map<string, number>();
   const invoicesByVendor = new Map<string, number>();
@@ -90,6 +101,23 @@ export function buildJobs(
       const commodity =
         po?.lines.find((line) => line.id === exception.poLineId)?.commodity ?? "*";
 
+      // Tax the line mix actually attracts, computed here rather than left for
+      // the model to infer from rates it was never shown.
+      const expectedTaxPaise = outcome.residuals.reduce((sum, r) => {
+        const line = po?.lines.find((candidate) => candidate.id === r.poLineId);
+        if (line === undefined || r.invoicedPaise === 0) return sum;
+        return sum + applyBps(paise(r.invoicedPaise), line.gstBps);
+      }, 0) + (outcome.match?.unmatchedInvoiceLineIds ?? []).reduce((sum, id) => {
+        const line = invoice.lines.find((candidate) => candidate.id === id);
+        return line === undefined ? sum : sum + applyBps(paise(line.amountPaise), SERVICE_GST_BPS);
+      }, 0);
+
+      const twinNumber = duplicateOfNumber.get(invoice.id) ?? null;
+      const twin =
+        twinNumber === null
+          ? null
+          : (invoiceByNumber.get(`${invoice.vendorId}|${twinNumber}`) ?? null);
+
       const bundle = buildEvidence({
         exception,
         exceptionRef: `${outcome.invoiceId}#${index}`,
@@ -104,6 +132,15 @@ export function buildJobs(
           priorExceptions: exceptionsByVendor.get(invoice.vendorId) ?? 0,
           typicalVarianceBps: bandFor(policy, commodity).pctBps,
         },
+        expectedTaxPaise,
+        duplicateOf:
+          twin === null
+            ? null
+            : {
+                invoiceNumber: twin.invoiceNumber,
+                invoiceDate: twin.invoiceDate.toISOString().slice(0, 10),
+                totalPaise: twin.totalPaise,
+              },
       });
 
       jobs.push({
@@ -143,6 +180,15 @@ async function mapWithLimit<T, R>(
   return results;
 }
 
+export type TriageProgress = {
+  readonly done: number;
+  readonly total: number;
+  readonly exceptionRef: string;
+  readonly resolution: "AUTO" | "HUMAN";
+  readonly detail: string;
+  readonly elapsedMs: number;
+};
+
 export async function runTriage(
   db: PrismaClient,
   agent: TriageAgent,
@@ -152,9 +198,28 @@ export async function runTriage(
     readonly concurrency?: number;
     readonly now: Date;
     readonly dryRun?: boolean;
+    /** Called as each exception lands, so a long run is watchable. */
+    readonly onProgress?: (progress: TriageProgress) => void;
   },
 ): Promise<TriageRun> {
   const startedAt = Date.now();
+  let done = 0;
+
+  const report = (outcome: TriageOutcome) => {
+    done++;
+    options.onProgress?.({
+      done,
+      total: jobs.length,
+      exceptionRef: outcome.exceptionRef,
+      resolution: outcome.resolution,
+      elapsedMs: Date.now() - startedAt,
+      detail:
+        outcome.error !== null
+          ? `error: ${outcome.error}`
+          : (outcome.proposal?.type ?? "—") +
+            (outcome.notAppliedReason === null ? "" : ` · ${outcome.notAppliedReason}`),
+    });
+  };
 
   const outcomes = await mapWithLimit(jobs, options.concurrency ?? 8, async (job) => {
     const base = {
@@ -176,32 +241,36 @@ export async function runTriage(
       latencyMs = result.latencyMs;
     } catch (error) {
       // A failed call is a human queue item, never a silent clear.
-      return {
+      const outcome: TriageOutcome = {
         ...base,
         proposal: null,
         verdict: null,
-        resolution: "HUMAN" as const,
+        resolution: "HUMAN",
         notAppliedReason: "agent call failed",
         usage: null,
         latencyMs: 0,
         error: error instanceof Error ? error.message : String(error),
       };
+      report(outcome);
+      return outcome;
     }
 
     const verdict = verify(job.bundle, proposal);
     const confidenceBps = Math.round(proposal.confidence * 10_000);
 
     if (verdict.result === "REJECT") {
-      return {
+      const outcome: TriageOutcome = {
         ...base,
         proposal,
         verdict,
-        resolution: "HUMAN" as const,
+        resolution: "HUMAN",
         notAppliedReason: `verifier rejected: ${verdict.detail.join("; ")}`,
         usage,
         latencyMs,
         error: null,
       };
+      report(outcome);
+      return outcome;
     }
 
     const gate = autoAppliable(
@@ -212,16 +281,18 @@ export async function runTriage(
     );
 
     if (!gate.ok) {
-      return {
+      const outcome: TriageOutcome = {
         ...base,
         proposal,
         verdict,
-        resolution: "HUMAN" as const,
+        resolution: "HUMAN",
         notAppliedReason: gate.reason,
         usage,
         latencyMs,
         error: null,
       };
+      report(outcome);
+      return outcome;
     }
 
     if (options.dryRun !== true && job.exception.poLineId !== null) {
@@ -236,16 +307,18 @@ export async function runTriage(
       });
     }
 
-    return {
+    const outcome: TriageOutcome = {
       ...base,
       proposal,
       verdict,
-      resolution: "AUTO" as const,
+      resolution: "AUTO",
       notAppliedReason: null,
       usage,
       latencyMs,
       error: null,
     };
+    report(outcome);
+    return outcome;
   });
 
   return { agent: agent.name, outcomes, wallClockMs: Date.now() - startedAt };

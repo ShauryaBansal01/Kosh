@@ -10,7 +10,13 @@
  * suite that needs a live API is a suite that stops being run.
  */
 
-import { generateJson, type GeminiOptions, type GeminiUsage, type JsonSchema } from "../adapters/gemini";
+import {
+  generateJson,
+  GEMINI_MODEL,
+  type GeminiOptions,
+  type GeminiUsage,
+  type JsonSchema,
+} from "../adapters/gemini";
 import type { EvidenceBundle } from "../services/triage/evidence";
 import type { ExceptionType } from "../generated/prisma/enums";
 
@@ -74,13 +80,25 @@ Decide which single ExceptionType best describes the discrepancy in the evidence
   MISSING_GRN         no goods receipt exists against the order
   DUPLICATE_INVOICE   a re-issue of an invoice already received
 
+Where to look:
+- duplicateOf is set when another invoice from the same vendor carries the same
+  order and the same total. If it is set, this is a DUPLICATE_INVOICE.
+- taxCheck.differencePaise is billed tax minus the tax the line mix attracts. A
+  non-trivial difference is a TAX_MISMATCH.
+- invoice.subtotalPlusTaxPaise against invoice.totalPaise settles TOTAL_MISMATCH.
+- orderLines carries every line on the order with its agreed rate and accepted
+  quantity; invoiceLines carries every line billed.
+
 Rules you must follow:
 - An unmatched invoice line is NOT automatically UNAUTHORISED_LINE. Vendors
   describe the same goods in their own words and with their own item codes. If an
   unmatched line plausibly describes something on the order, prefer the variance
   type that explains the money.
-- Cite only integers that appear verbatim in the evidence, in citedFigures.
-  Do not compute new numbers and do not round.
+- citedFigures must draw ONLY from the "figures" array in the evidence. That
+  array is the complete allowlist of numbers you may cite, and anything outside
+  it is rejected — including years and other numbers read out of date strings.
+  Do not compute new numbers and do not round. If no figure in the array supports
+  your reasoning, cite nothing.
 - confidence is your genuine probability of being right, between 0 and 1. Do not
   inflate it. A well-calibrated 0.6 is worth more than a confident guess.
 - Rationale: one or two sentences, naming the figures that drive the decision.`;
@@ -94,7 +112,7 @@ ${JSON.stringify(bundle, null, 2)}`;
 
 export function createGeminiAgent(options: GeminiOptions = {}): TriageAgent {
   return {
-    name: `gemini:${options.model ?? "gemini-3.7-flash"}`,
+    name: `gemini:${options.model ?? GEMINI_MODEL}`,
     async propose(bundle) {
       const result = await generateJson(renderPrompt(bundle), RESPONSE_SCHEMA, options);
 

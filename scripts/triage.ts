@@ -61,20 +61,32 @@ async function main(): Promise<void> {
   const dryRun = process.argv.includes("--dry-run");
   const limitFlag = process.argv.indexOf("--limit");
   const limit = limitFlag === -1 ? undefined : Number(process.argv[limitFlag + 1]);
+  const modelFlag = process.argv.indexOf("--model");
+  const model = modelFlag === -1 ? GEMINI_MODEL : (process.argv[modelFlag + 1] ?? GEMINI_MODEL);
 
   const batch = await loadBatch(db);
   const evaluation = evaluateBatch(batch, DEFAULT_POLICY);
   const allJobs = buildJobs(batch, evaluation, DEFAULT_POLICY);
   const jobs = limit === undefined ? allJobs : allJobs.slice(0, limit);
 
-  console.log(`AI triage — ${jobs.length} stranded exceptions, model ${GEMINI_MODEL}`);
+  console.log(`AI triage — ${jobs.length} stranded exceptions, model ${model}`);
   if (dryRun) console.log("  (dry run — nothing is posted)");
 
-  const agent = createGeminiAgent({});
+  const agent = createGeminiAgent({ model });
   const run = await runTriage(db, agent, jobs, {
     applyPolicy: DEFAULT_APPLY_POLICY,
-    concurrency: 2,
+    concurrency: 4,
     now: AS_OF,
+    // Progress goes to stderr so `npm run run:triage > report.txt` keeps the
+    // report clean while the run stays watchable in the terminal.
+    onProgress: (p) => {
+      const eta = p.done === 0 ? 0 : ((p.elapsedMs / p.done) * (p.total - p.done)) / 1000;
+      process.stderr.write(
+        `  [${String(p.done).padStart(3)}/${p.total}] ${p.exceptionRef.padEnd(12)} ` +
+          `${p.resolution.padEnd(5)} ${p.detail.slice(0, 60).padEnd(60)} eta ${eta.toFixed(0)}s
+`,
+      );
+    },
     ...(dryRun ? { dryRun: true } : {}),
   });
 
@@ -124,7 +136,7 @@ async function main(): Promise<void> {
     }),
     { promptTokens: 0, outputTokens: 0, thinkingTokens: 0 },
   );
-  const usd = costUsd(usage);
+  const usd = costUsd(usage, model);
   const invoices = batch.invoices.length;
 
   console.log(`\n  Throughput and cost`);

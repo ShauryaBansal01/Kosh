@@ -31,6 +31,18 @@ export type VendorHistory = {
   readonly typicalVarianceBps: number;
 };
 
+export type OrderLine = {
+  readonly ref: string;
+  readonly sku: string;
+  readonly description: string;
+  readonly commodity: string;
+  readonly gstBps: number;
+  readonly orderedQty: number;
+  readonly acceptedQty: number | null;
+  readonly agreedRatePaise: number;
+  readonly expectedPaise: number;
+};
+
 export type EvidenceBundle = {
   readonly exceptionRef: string;
   readonly invoiceId: string;
@@ -49,18 +61,26 @@ export type EvidenceBundle = {
     readonly expiredAtInvoiceDate: boolean;
   } | null;
   readonly goodsReceipt: { readonly received: boolean } | null;
-  readonly orderLine: {
-    readonly ref: string;
-    readonly sku: string;
-    readonly description: string;
-    readonly commodity: string;
-    readonly orderedQty: number;
-    readonly acceptedQty: number | null;
-    readonly agreedRatePaise: number;
-    readonly expectedPaise: number;
-  } | null;
+  /** The line this exception is about, when it is about one. */
+  readonly orderLine: OrderLine | null;
+  /** Every line on the order. An invoice-level exception has no single line. */
+  readonly orderLines: readonly OrderLine[];
+  /** Every line on the invoice, always. */
+  readonly invoiceLines: readonly EvidenceLine[];
   readonly matchedInvoiceLines: readonly EvidenceLine[];
   readonly unmatchedInvoiceLines: readonly EvidenceLine[];
+  /** Set when another invoice carries the same vendor, order and total. */
+  readonly duplicateOf: {
+    readonly invoiceNumber: string;
+    readonly invoiceDate: string;
+    readonly totalPaise: number;
+  } | null;
+  /** What the line mix says the tax should be, against what was billed. */
+  readonly taxCheck: {
+    readonly billedPaise: number;
+    readonly expectedPaise: number;
+    readonly differencePaise: number;
+  };
   readonly reconciliation: {
     readonly expectedPaise: number;
     readonly invoicedPaise: number;
@@ -110,6 +130,8 @@ export function buildEvidence(input: {
   readonly unmatchedInvoiceLineIds: readonly string[];
   readonly band: ToleranceBand;
   readonly vendorHistory: VendorHistory;
+  readonly duplicateOf: EvidenceBundle["duplicateOf"];
+  readonly expectedTaxPaise: number;
 }): EvidenceBundle {
   const {
     exception,
@@ -121,7 +143,21 @@ export function buildEvidence(input: {
     unmatchedInvoiceLineIds,
     band,
     vendorHistory,
+    duplicateOf,
+    expectedTaxPaise,
   } = input;
+
+  const asOrderLine = (line: NonNullable<typeof po>["lines"][number]): OrderLine => ({
+    ref: line.id,
+    sku: line.sku,
+    description: line.description,
+    commodity: line.commodity,
+    gstBps: line.gstBps,
+    orderedQty: line.qty,
+    acceptedQty: line.receivedQty,
+    agreedRatePaise: line.ratePaise,
+    expectedPaise: (line.receivedQty ?? 0) * line.ratePaise,
+  });
 
   const orderLine =
     exception.poLineId === null
@@ -155,21 +191,17 @@ export function buildEvidence(input: {
           },
     goodsReceipt:
       po === null ? null : { received: po.lines.some((line) => line.receivedQty !== null) },
-    orderLine:
-      orderLine === null
-        ? null
-        : {
-            ref: orderLine.id,
-            sku: orderLine.sku,
-            description: orderLine.description,
-            commodity: orderLine.commodity,
-            orderedQty: orderLine.qty,
-            acceptedQty: orderLine.receivedQty,
-            agreedRatePaise: orderLine.ratePaise,
-            expectedPaise: (orderLine.receivedQty ?? 0) * orderLine.ratePaise,
-          },
+    orderLine: orderLine === null ? null : asOrderLine(orderLine),
+    orderLines: (po?.lines ?? []).map(asOrderLine),
+    invoiceLines: invoice.lines.map(lineOf),
     matchedInvoiceLines: matched.map(lineOf),
     unmatchedInvoiceLines: unmatched.map(lineOf),
+    duplicateOf,
+    taxCheck: {
+      billedPaise: invoice.taxPaise,
+      expectedPaise: expectedTaxPaise,
+      differencePaise: invoice.taxPaise - expectedTaxPaise,
+    },
     reconciliation:
       residual === null
         ? null
@@ -200,8 +232,17 @@ export function buildEvidence(input: {
       residual?.varianceBps,
       band.pctBps,
       band.absFloorPaise,
-      ...matched.flatMap((line) => [line.qty, line.ratePaise, line.amountPaise]),
-      ...unmatched.flatMap((line) => [line.qty, line.ratePaise, line.amountPaise]),
+      expectedTaxPaise,
+      invoice.taxPaise - expectedTaxPaise,
+      duplicateOf?.totalPaise,
+      ...(po?.lines ?? []).flatMap((line) => [
+        line.qty,
+        line.receivedQty,
+        line.ratePaise,
+        line.gstBps,
+        (line.receivedQty ?? 0) * line.ratePaise,
+      ]),
+      ...invoice.lines.flatMap((line) => [line.qty, line.ratePaise, line.amountPaise]),
     ]),
   };
 

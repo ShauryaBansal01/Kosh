@@ -203,3 +203,43 @@ proposals therefore still reach a human rather than being discarded.
 `TriageAgent` is an interface and the suite drives a deterministic stub. A suite
 that needs a live key is a suite that stops being run — and the free-tier quota
 below would make it flaky regardless.
+
+**D33 — The evidence bundle was starving three exception types**
+First measured run scored 75.6% against the rule engine's 85.6%. The cause was
+not the model: for invoice-level exceptions the bundle carried a subtotal, a tax
+figure and no lines at all, because `matchedInvoiceLineIds` was sourced from a
+residual that is null whenever `poLineId` is null. It also never carried the twin
+invoice (making DUPLICATE_INVOICE unidentifiable by construction) nor the
+expected tax. TAX_MISMATCH and DUPLICATE_INVOICE both scored 0% recall. The
+bundle now carries every invoice line, every order line with its GST rate,
+`duplicateOf`, and `taxCheck`. Both types went to 90% and 100%.
+
+The model's own rationales diagnosed this — "no line items are provided for
+verification". Worth remembering: when the score is bad, read what it said, not
+just what it scored.
+
+**D34 — The prompt and the verifier disagreed about what "the evidence" meant**
+The prompt said cite integers appearing verbatim in the evidence; the verifier
+enforced membership of the `figures` array. A year read out of "2026-08-01" is
+verbatim in the evidence and absent from `figures`, so correct EXPIRED_PO
+classifications were being rejected for citing 2026. The prompt now names the
+array as the complete allowlist. Same shape of defect as D33: the contract and
+its enforcement drifted apart.
+
+**D35 — Six rejections are the verifier's conservatism, and they stay**
+In the final run the model proposed a correct type on 112 of 112 exceptions. The
+verifier rejected six of them, costing 6.6 points of exact-set match:
+ · 4 × PRICE_VARIANCE where matching failed, so there is no matched line to read
+   a rate from and no way to confirm a rate difference.
+ · 2 × a figure cited outside the allowlist.
+Loosening either check would raise the headline number by weakening the guarantee
+that makes it worth reporting. They are left in place, and the rejected
+proposals go to the human queue where a person can see the model was right.
+
+**D36 — Confidence calibration is not measurable on this batch**
+Every one of 112 proposals landed in the 0.95–1.00 bucket at a mean of 0.98, and
+every one named a correct type. The bucket is perfectly accurate, which sounds
+good and is nearly useless: the model does not vary its confidence, so there is
+no spread to calibrate against. Reported as a limitation rather than dressed up
+as a 100% calibration result. Getting a real calibration curve needs harder or
+ambiguous cases than a batch where the evidence determines the answer.
