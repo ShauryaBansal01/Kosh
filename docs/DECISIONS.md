@@ -96,3 +96,32 @@ period close on it, and §9.2 exposes it as `getTrialBalance` — one implementa
 reading only from journal lines beats three. It derives every figure from
 JournalLine rather than a cached balance column, because a cached balance drifting
 from the journals is the exact failure a trial balance exists to detect.
+
+**D19 — `DiscountOffer` added to the data model**
+ARCHITECTURE §6 has no discount model, but Phase 3's generator scope names
+discount offers and Phase 7a evaluates them against the hurdle. Modelled per
+invoice as `{discountBps, payWithinDays, expiresOn}` rather than per vendor,
+because a real offer is made on a specific invoice and expires.
+
+**D20 — No unlabelled deviation in the generated batch**
+Every difference between a PO, a GRN and an invoice is either planted and recorded
+in GroundTruth, or absent. Realistic-looking noise nobody labelled — a stray
+partial delivery, a rounding slip — would strand invoices in Phase 4 that no label
+explains, and the clearance rate would silently be measuring the generator's
+sloppiness rather than the system's judgement. Cost: the batch is cleaner than
+reality. Tests assert it in both directions — clean invoices reconcile exactly,
+and each structural discrepancy appears on exactly the invoices labelled with it.
+
+**D21 — Description mismatch is modelled per vendor, not per line**
+Ten of 25 vendors invoice from their own catalogue, so every line of their
+invoices carries both a different SKU code and different wording from the order.
+Per-vendor matches how real suppliers behave, and it means ~42% of the batch
+cannot be matched on SKU equality at all. It is recorded as a GroundTruth flag
+rather than an ExceptionType because a reworded invoice is not an exception — it
+is a *clean* invoice that no rule engine can recognise as clean. That distinction
+is the argument for the AI being load-bearing.
+
+**D22 — Invoice-line-to-PO-line match is never generated**
+`InvoiceLine.poLineId` is null for all 496 lines out of the generator. The match
+is what Phase 4 and Phase 5 have to work out; writing it in the seed data would
+hand the system its own answer key. A test asserts every line starts unmatched.

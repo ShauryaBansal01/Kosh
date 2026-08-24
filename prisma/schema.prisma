@@ -212,8 +212,9 @@ model Invoice {
   vendor      Vendor         @relation(fields: [vendorId], references: [id])
   po          PurchaseOrder? @relation(fields: [poId], references: [id])
   lines       InvoiceLine[]
-  payable     Payable?
-  groundTruth GroundTruth?
+  payable       Payable?
+  groundTruth   GroundTruth?
+  discountOffer DiscountOffer?
 
   @@unique([vendorId, invoiceNumber])
 }
@@ -233,6 +234,19 @@ model InvoiceLine {
   poLine  POLine? @relation(fields: [poLineId], references: [id])
 
   @@unique([invoiceId, lineNo])
+}
+
+/// Early-payment terms offered by the vendor on a specific invoice.
+/// Not in ARCHITECTURE §6; required by the Phase 3 generator scope and by the
+/// Phase 7a hurdle evaluation.
+model DiscountOffer {
+  id            String   @id @default(cuid())
+  invoiceId     String   @unique
+  discountBps   Int
+  payWithinDays Int
+  expiresOn     DateTime
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id])
 }
 
 // ─────────────────────────── ledger ───────────────────────────

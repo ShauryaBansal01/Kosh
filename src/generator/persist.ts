@@ -1,0 +1,76 @@
+/**
+ * Writes a Dataset to the database. The only part of the generator that knows a
+ * database exists — `generate()` stays pure so its output can be diffed.
+ *
+ * Writes master data only. It posts no journals: those are the GR/IR loop's job
+ * in Phase 4, and `ledger.post()` is the only thing that may write them.
+ */
+
+import type { PrismaClient } from "../generated/prisma/client";
+import type { Dataset } from "./types";
+
+/** Reverse dependency order — children before the rows they point at. */
+async function clear(db: PrismaClient): Promise<void> {
+  await db.groundTruth.deleteMany();
+  await db.discountOffer.deleteMany();
+  await db.invoiceLine.deleteMany();
+  await db.invoice.deleteMany();
+  await db.grnLine.deleteMany();
+  await db.grn.deleteMany();
+  await db.pOLine.deleteMany();
+  await db.purchaseOrder.deleteMany();
+  await db.vendor.deleteMany();
+}
+
+export async function persist(db: PrismaClient, dataset: Dataset): Promise<void> {
+  await clear(db);
+
+  await db.vendor.createMany({ data: dataset.vendors.map((v) => ({ ...v })) });
+
+  await db.purchaseOrder.createMany({
+    data: dataset.purchaseOrders.map((po) => ({
+      ...po,
+      orderDate: new Date(po.orderDate),
+      validUntil: new Date(po.validUntil),
+    })),
+  });
+
+  await db.pOLine.createMany({ data: dataset.poLines.map((line) => ({ ...line })) });
+
+  await db.grn.createMany({
+    data: dataset.grns.map((grn) => ({
+      ...grn,
+      acceptanceDate: new Date(grn.acceptanceDate),
+    })),
+  });
+
+  await db.grnLine.createMany({ data: dataset.grnLines.map((line) => ({ ...line })) });
+
+  await db.invoice.createMany({
+    data: dataset.invoices.map((invoice) => ({
+      ...invoice,
+      invoiceDate: new Date(invoice.invoiceDate),
+    })),
+  });
+
+  await db.invoiceLine.createMany({ data: dataset.invoiceLines.map((line) => ({ ...line })) });
+
+  await db.discountOffer.createMany({
+    data: dataset.discountOffers.map((offer) => ({
+      ...offer,
+      expiresOn: new Date(offer.expiresOn),
+    })),
+  });
+
+  await db.groundTruth.createMany({
+    data: dataset.groundTruth.map((row, index) => ({
+      id: `gt${String(index + 1).padStart(4, "0")}`,
+      invoiceId: row.invoiceId,
+      plantedDiscrepancies: JSON.stringify({
+        isClean: row.isClean,
+        descriptionMismatchLines: row.descriptionMismatchLines,
+        discrepancies: row.discrepancies,
+      }),
+    })),
+  });
+}
