@@ -61,3 +61,18 @@ Prisma 7 emits TypeScript source rather than compiled JS, so a committed client 
 be ~40 files of generated code in every diff. `postinstall: prisma generate` rebuilds
 it, which is what makes `npm i && npm run db:reset` work on a fresh clone. Cost: the
 repo does not typecheck until dependencies are installed.
+
+**D14 — L0 declares its own MsmeCategory union, guarded by a drift test**
+ARCHITECTURE §3 says L0 imports nothing, so `statutory.ts` cannot pull the
+category from the generated Prisma enums. That leaves one fact declared twice.
+`tests/invariants/enum-drift.test.ts` lives outside L0, imports both, and fails
+to compile if either union grows a member the other lacks. Cost: one test file to
+keep a boundary that would otherwise be honoured only by convention.
+
+**D15 — MSMED §16 interest deferred to Phase 7**
+`statutory.ts` computes the deadline only. The interest exposure at 3× the RBI
+bank rate is not needed for Gate 1, and the choice between simple interest and
+the monthly rests the Act actually specifies changes the number materially in the
+direction of understating a compliance exposure. That choice wants the Phase 7
+context of what is being reported and to whom, so it is made there rather than
+guessed here.
