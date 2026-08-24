@@ -215,6 +215,7 @@ model Invoice {
   payable       Payable?
   groundTruth   GroundTruth?
   discountOffer DiscountOffer?
+  exceptions    ExceptionRecord[]
 
   @@unique([vendorId, invoiceNumber])
 }
@@ -310,9 +311,13 @@ model GrIrResidual {
   exceptions ExceptionRecord[]
 }
 
+/// Attaches to a PO line via its residual, or to an invoice as a whole.
+/// MISSING_PO, DUPLICATE_INVOICE, TAX_MISMATCH and TOTAL_MISMATCH have no PO line
+/// to hang from. Exactly one of the two is set; asserted in code, not expressible here.
 model ExceptionRecord {
   id              String         @id @default(cuid())
-  grIrResidualId  String
+  grIrResidualId  String?
+  invoiceId       String?
   type            ExceptionType
   severity        Severity
   aiProposedType  ExceptionType?
@@ -323,9 +328,11 @@ model ExceptionRecord {
   evidenceHash    String
   createdAt       DateTime       @default(now())
 
-  residual GrIrResidual @relation(fields: [grIrResidualId], references: [id])
+  residual GrIrResidual? @relation(fields: [grIrResidualId], references: [id])
+  invoice  Invoice?      @relation(fields: [invoiceId], references: [id])
 
   @@index([grIrResidualId])
+  @@index([invoiceId])
 }
 
 // ─────────────────────────── accrual ───────────────────────────

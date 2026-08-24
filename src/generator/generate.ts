@@ -11,6 +11,7 @@
  * nobody labelled would silently corrupt the very metric the submission rests on.
  */
 
+import { SERVICE_GST_BPS } from "../domain/gst";
 import { applyBps, paise } from "../domain/money";
 import {
   gstBpsFor,
@@ -37,9 +38,6 @@ import type {
 import type { ExceptionType } from "../generated/prisma/enums";
 
 const DAY_MS = 86_400_000;
-
-/** Services and charges carry the standard rate. */
-const SERVICE_GST_BPS = 1_800;
 
 export type GenerateOptions = {
   readonly invoiceCount?: number;
@@ -198,7 +196,17 @@ export function generate(seed: number, options: GenerateOptions = {}): Dataset {
 
       const vendorSerial = (invoiceSerialByVendor.get(source.vendorId) ?? 0) + 1;
       invoiceSerialByVendor.set(source.vendorId, vendorSerial);
-      const invoiceDateMs = Date.parse(source.invoiceDate) + rng.int(5, 25) * DAY_MS;
+
+      // Clamped to the order's validity. A re-issue drifting past it would be a
+      // second, unlabelled EXPIRED_PO riding on a DUPLICATE_INVOICE — the exact
+      // unlabelled deviation this generator refuses to produce.
+      const sourcePo = purchaseOrders.find((po) => po.id === source.poId);
+      const latestValidMs =
+        sourcePo === undefined ? Number.POSITIVE_INFINITY : Date.parse(sourcePo.validUntil);
+      const invoiceDateMs = Math.min(
+        Date.parse(source.invoiceDate) + rng.int(5, 25) * DAY_MS,
+        latestValidMs,
+      );
 
       invoices.push({
         id: invoiceId,
@@ -355,21 +363,36 @@ export function generate(seed: number, options: GenerateOptions = {}): Dataset {
     }
 
     // ── Invoice lines ──────────────────────────────────────────────────────
-    const emittedLines: InvoiceLineRow[] = working.map((line, lineIndex) => ({
-      id: `${invoiceId}-l${lineIndex + 1}`,
-      invoiceId,
-      lineNo: lineIndex + 1,
-      sku: ownCatalogue ? vendorSkuFor(vendorIndex, line.skuSpec) : line.skuSpec.sku,
-      description: ownCatalogue
-        ? rng.pick(line.skuSpec.vendorWordings)
-        : line.skuSpec.poDescription,
-      qty: line.invoiceQty,
-      ratePaise: line.invoiceRatePaise,
-      amountPaise: line.invoiceQty * line.invoiceRatePaise,
-      poLineId: null,
-    }));
+    // Emitted in a shuffled order. A vendor does not list items in the buyer's
+    // purchase-order sequence, and if they did, "match line i to line i" would be
+    // a rule that solves the whole matching problem — which would make the
+    // semantic matching in Phase 5 decorative rather than load-bearing.
+    const emitOrder = rng.shuffle(working.map((_, workingIndex) => workingIndex));
+    const invoiceLineIdByWorking = new Map<number, string>();
 
-    const lineGstBps = working.map((line) => gstBpsFor(line.skuSpec.commodity));
+    const emittedLines: InvoiceLineRow[] = emitOrder.map((workingIndex, position) => {
+      const line = requireAt(working, workingIndex, "working line");
+      const id = `${invoiceId}-l${position + 1}`;
+      invoiceLineIdByWorking.set(workingIndex, id);
+
+      return {
+        id,
+        invoiceId,
+        lineNo: position + 1,
+        sku: ownCatalogue ? vendorSkuFor(vendorIndex, line.skuSpec) : line.skuSpec.sku,
+        description: ownCatalogue
+          ? rng.pick(line.skuSpec.vendorWordings)
+          : line.skuSpec.poDescription,
+        qty: line.invoiceQty,
+        ratePaise: line.invoiceRatePaise,
+        amountPaise: line.invoiceQty * line.invoiceRatePaise,
+        poLineId: null,
+      };
+    });
+
+    const lineGstBps = emitOrder.map((workingIndex) =>
+      gstBpsFor(requireAt(working, workingIndex, "working line").skuSpec.commodity),
+    );
 
     if (has("UNAUTHORISED_LINE")) {
       const extra = rng.pick(UNAUTHORISED_ITEMS);
@@ -402,8 +425,15 @@ export function generate(seed: number, options: GenerateOptions = {}): Dataset {
     let totalPaise = subtotalPaise + honestTaxPaise;
 
     if (has("TAX_MISMATCH")) {
-      // The wrong GST slab applied to the whole invoice.
-      taxPaise = applyBps(paise(subtotalPaise), rng.pick([1_200, 1_800]));
+      // The wrong GST slab applied to the whole invoice. Slabs that happen to
+      // land on the honest figure are excluded: an all-packaging invoice is
+      // already at 18%, and "mis-stating" it as 18% would label a discrepancy
+      // where no difference exists — a label without a deviation, which is the
+      // same lie as a deviation without a label.
+      const wrongSlabs = [500, 1_200, 1_800].filter(
+        (slab) => applyBps(paise(subtotalPaise), slab) !== honestTaxPaise,
+      );
+      taxPaise = applyBps(paise(subtotalPaise), rng.pick(wrongSlabs));
       totalPaise = subtotalPaise + taxPaise;
     }
 
@@ -439,7 +469,7 @@ export function generate(seed: number, options: GenerateOptions = {}): Dataset {
       discrepancies.push({
         type: "PRICE_VARIANCE",
         poLineId: target.poLineId,
-        invoiceLineId: `${invoiceId}-l${targetIndex + 1}`,
+        invoiceLineId: invoiceLineIdByWorking.get(targetIndex) ?? null,
         detail: `Rate billed at ${target.invoiceRatePaise} against ${target.ratePaise} on the order`,
         expectedPaise: target.receivedQty * target.ratePaise,
         invoicedPaise: target.receivedQty * target.invoiceRatePaise,
@@ -449,7 +479,7 @@ export function generate(seed: number, options: GenerateOptions = {}): Dataset {
       discrepancies.push({
         type: "QTY_VARIANCE_OVER",
         poLineId: target.poLineId,
-        invoiceLineId: `${invoiceId}-l${targetIndex + 1}`,
+        invoiceLineId: invoiceLineIdByWorking.get(targetIndex) ?? null,
         detail: `Billed ${target.invoiceQty} against ${target.receivedQty} received`,
         expectedPaise: expectedLineTotal,
         invoicedPaise: invoicedLineTotal,
@@ -459,7 +489,7 @@ export function generate(seed: number, options: GenerateOptions = {}): Dataset {
       discrepancies.push({
         type: "QTY_VARIANCE_SHORT",
         poLineId: target.poLineId,
-        invoiceLineId: `${invoiceId}-l${targetIndex + 1}`,
+        invoiceLineId: invoiceLineIdByWorking.get(targetIndex) ?? null,
         detail: `Billed ${target.invoiceQty} against ${target.receivedQty} received`,
         expectedPaise: expectedLineTotal,
         invoicedPaise: invoicedLineTotal,

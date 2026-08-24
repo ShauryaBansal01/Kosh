@@ -125,3 +125,46 @@ is the argument for the AI being load-bearing.
 `InvoiceLine.poLineId` is null for all 496 lines out of the generator. The match
 is what Phase 4 and Phase 5 have to work out; writing it in the seed data would
 hand the system its own answer key. A test asserts every line starts unmatched.
+
+**D23 — Invoice line order is shuffled in the generator**
+Emitting invoice lines in purchase-order sequence made "match line i to line i" a
+rule that solves the entire matching problem, including every reworded invoice.
+Shipping that would have made Phase 5 provably decorative. The alternative —
+building a matcher that declines to use position — would be rigging the
+comparison in the other direction. 73% of multi-line invoices now arrive out of
+order. Reordering is presentation, not a discrepancy, so no label changes.
+
+**D24 — An invoice that fails its own arithmetic is quarantined, never posted**
+`Dr subtotal + Dr tax = Cr total` does not balance when the face total disagrees
+with its own components, so `ledger.post` rejects it. That is the invariant
+working. Rather than route around it with a suspense account, TOTAL_MISMATCH
+invoices are quarantined before the ledger — matching the ingestion path in the
+system flow ("Quarantine · never partial-post"). They count as unresolved, not
+cleared. 10 of 200 in the current batch.
+
+**D25 — One residual per PO line, aggregated across every invoice billing it**
+Not one per invoice. A duplicate invoice bills the same PO line twice, and the
+balance stranded in 2100 is receipts less *everything* billed against them.
+Per-invoice residuals would let a line be invoiced twice and reconcile twice,
+which is the failure GR/IR exists to catch. Surfaced as a unique-constraint
+violation the first time the loop ran.
+
+**D26 — Aging is dated from when the mismatch became visible**
+The later of goods accepted and invoice received, not the moment the
+reconciliation job ran. Dating from the run put all 65 stranded lines in the 0-7
+bucket and made the register say nothing. Now spread 17 / 34 / 14 across
+8-30 / 31-60 / 60+.
+
+**D27 — Rules already achieve 100% detection on this batch; the AI's job is classification**
+Measured, not assumed. Under the default policy the deterministic loop clears
+110/200 with zero false clears and zero needless reviews — precision and recall
+both 100% on *detecting* that something is wrong. On naming *what* is wrong it
+gets 85.6% (77/90 invoices with an exactly correct type set). The 13 failures are
+all the same shape: when a line fails to match, "a charge nobody ordered" and
+"the vendor's wording for a price variance" are indistinguishable by rule.
+
+That is the honest brief for Phase 5, and it is narrower than CONTEXT.md assumes.
+Detection should be deterministic — CONTEXT.md itself warns against the AI doing
+arithmetic a rule could do. The measurable gap is 85.6% type accuracy, plus the
+4.8% of reworded lines the scored matcher misses. If Phase 5 cannot beat 85.6%,
+that is the finding and it gets reported.

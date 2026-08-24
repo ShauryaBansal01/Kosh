@@ -15,7 +15,8 @@
     "run:daily": "tsx src/jobs/daily.ts",
     "run:monthly": "tsx src/jobs/monthly.ts",
     "metrics": "tsx scripts/metrics.ts",
-    "evals": "tsx scripts/evals.ts"
+    "evals": "tsx scripts/evals.ts",
+    "run:grir": "tsx scripts/grir.ts"
   },
   "dependencies": {
     "@prisma/adapter-better-sqlite3": "^7.9.1",

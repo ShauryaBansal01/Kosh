@@ -7,25 +7,8 @@
  * lines refer to the same item — which is precisely why the AI is not decorative.
  */
 
+import { COMMODITY_GST, gstBpsFor } from "../domain/gst";
 import type { MsmeCategory } from "../domain/statutory";
-
-export type CommoditySpec = {
-  readonly commodity: string;
-  readonly gstBps: number;
-};
-
-export const COMMODITIES: readonly CommoditySpec[] = [
-  { commodity: "TOMATO", gstBps: 0 },
-  { commodity: "ONION", gstBps: 0 },
-  { commodity: "POTATO", gstBps: 0 },
-  { commodity: "RICE", gstBps: 500 },
-  { commodity: "WHEAT_FLOUR", gstBps: 500 },
-  { commodity: "EDIBLE_OIL", gstBps: 500 },
-  { commodity: "SUGAR", gstBps: 500 },
-  { commodity: "TEA", gstBps: 1_200 },
-  { commodity: "SPICES", gstBps: 1_200 },
-  { commodity: "PACKAGING", gstBps: 1_800 },
-];
 
 export type SkuSpec = {
   readonly sku: string;
@@ -276,10 +259,7 @@ export function gstinFor(spec: VendorSpec, index: number): string {
   return `${spec.stateCode}AABCK${serial}L1Z5`;
 }
 
-export function gstBpsFor(commodity: string): number {
-  const spec = COMMODITIES.find((c) => c.commodity === commodity);
-  if (spec === undefined) {
-    throw new Error(`catalogue: no GST rate for commodity "${commodity}"`);
-  }
-  return spec.gstBps;
-}
+export { gstBpsFor };
+
+/** Commodities the generator draws from, with their GST rates. */
+export const COMMODITIES = COMMODITY_GST;

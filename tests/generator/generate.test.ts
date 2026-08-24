@@ -133,21 +133,41 @@ describe("no unlabelled deviation · clean invoices are genuinely clean", () => 
     }
   });
 
+  // Invoice lines arrive in the vendor's order, not the buyer's, so every
+  // comparison here is against a multiset rather than position by position.
+  const fingerprint = (rows: readonly { qty: number; ratePaise: number }[]) =>
+    rows.map((row) => `${row.qty}x${row.ratePaise}`).sort();
+
   test("line count, quantity and rate agree with the receipt exactly", () => {
     for (const invoice of cleanInvoices) {
       const lines = linesOf(invoice!.id);
       const orderLines = poLinesOf(invoice!.poId!);
       expect.soft(lines.length, `${invoice!.id} line count`).toBe(orderLines.length);
 
-      for (const [index, line] of lines.entries()) {
-        const orderLine = orderLines[index]!;
-        const received = grnLineFor(orderLine.id)!;
+      const expected = orderLines.map((orderLine) => ({
+        qty: grnLineFor(orderLine.id)!.qtyReceived,
+        ratePaise: orderLine.ratePaise,
+      }));
 
-        expect.soft(line.qty, `${line.id} qty`).toBe(received.qtyReceived);
-        expect.soft(line.ratePaise, `${line.id} rate`).toBe(orderLine.ratePaise);
+      expect.soft(fingerprint(lines), `${invoice!.id} lines`).toEqual(fingerprint(expected));
+
+      for (const line of lines) {
         expect.soft(line.amountPaise, `${line.id} amount`).toBe(line.qty * line.ratePaise);
       }
     }
+  });
+
+  test("invoice lines are not in purchase-order sequence — position is no shortcut", () => {
+    const multiLine = cleanInvoices.filter((invoice) => linesOf(invoice!.id).length > 1);
+    const reordered = multiLine.filter((invoice) => {
+      const lines = linesOf(invoice!.id);
+      const orderLines = poLinesOf(invoice!.poId!);
+      return lines.some((line, index) => line.ratePaise !== orderLines[index]?.ratePaise);
+    });
+
+    // Not every invoice reorders — a two-line invoice keeps its order half the
+    // time — but a matcher cannot lean on position when a real share does not.
+    expect(reordered.length / multiLine.length).toBeGreaterThan(0.3);
   });
 
   test("nothing was short-delivered on a clean invoice", () => {
@@ -160,13 +180,21 @@ describe("no unlabelled deviation · clean invoices are genuinely clean", () => 
 
   test("subtotal, tax and total are internally consistent", () => {
     for (const invoice of cleanInvoices) {
-      const lines = linesOf(invoice!.id);
       const orderLines = poLinesOf(invoice!.poId!);
 
-      const subtotal = lines.reduce((sum, line) => sum + line.amountPaise, 0);
-      const tax = lines.reduce(
-        (sum, line, index) =>
-          sum + applyBps(paise(line.amountPaise), gstBpsFor(orderLines[index]!.commodity)),
+      // On a clean invoice the billed amounts equal the received ones, so the
+      // tax due is computable from the order alone — no line pairing needed.
+      const subtotal = orderLines.reduce(
+        (sum, orderLine) => sum + grnLineFor(orderLine.id)!.qtyReceived * orderLine.ratePaise,
+        0,
+      );
+      const tax = orderLines.reduce(
+        (sum, orderLine) =>
+          sum +
+          applyBps(
+            paise(grnLineFor(orderLine.id)!.qtyReceived * orderLine.ratePaise),
+            gstBpsFor(orderLine.commodity),
+          ),
         0,
       );
 
@@ -276,12 +304,14 @@ describe("description mismatch is what makes the AI load-bearing", () => {
       if (invoice.poId === null) continue;
 
       const orderLines = poLinesOf(invoice.poId);
-      for (const [index, line] of linesOf(invoice.id).entries()) {
-        const orderLine = orderLines[index];
-        if (orderLine === undefined) continue; // the unauthorised extra line
+      const orderSkus = new Set(orderLines.map((line) => line.sku));
+      const orderDescriptions = new Set(orderLines.map((line) => line.description));
 
-        expect.soft(line.sku, `${line.id} sku`).not.toBe(orderLine.sku);
-        expect.soft(line.description, `${line.id} description`).not.toBe(orderLine.description);
+      for (const line of linesOf(invoice.id)) {
+        if (line.sku === "MISC") continue; // the unauthorised extra line
+
+        expect.soft(orderSkus.has(line.sku), `${line.id} sku`).toBe(false);
+        expect.soft(orderDescriptions.has(line.description), `${line.id} description`).toBe(false);
         checked++;
       }
     }
@@ -289,19 +319,21 @@ describe("description mismatch is what makes the AI load-bearing", () => {
     expect(checked).toBeGreaterThan(100);
   });
 
-  test("the reworded description is a real variant of the same item", () => {
+  test("the reworded description is a real variant of an item actually ordered", () => {
     for (const row of dataset.groundTruth) {
       if (row.descriptionMismatchLines === 0) continue;
       const invoice = invoicesById.get(row.invoiceId)!;
       if (invoice.poId === null) continue;
 
-      const orderLines = poLinesOf(invoice.poId);
-      for (const [index, line] of linesOf(invoice.id).entries()) {
-        const orderLine = orderLines[index];
-        if (orderLine === undefined) continue;
+      const wordingsOnThisOrder = new Set(
+        poLinesOf(invoice.poId).flatMap((orderLine) => [
+          ...(skuByCode.get(orderLine.sku)?.vendorWordings ?? []),
+        ]),
+      );
 
-        const spec = skuByCode.get(orderLine.sku)!;
-        expect.soft(spec.vendorWordings, `${line.id}`).toContain(line.description);
+      for (const line of linesOf(invoice.id)) {
+        if (line.sku === "MISC") continue;
+        expect.soft(wordingsOnThisOrder.has(line.description), `${line.id}`).toBe(true);
       }
     }
   });
