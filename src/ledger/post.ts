@@ -73,6 +73,24 @@ async function ensurePeriod(tx: Tx, periodKey: PeriodKey): Promise<void> {
   });
 }
 
+/** Never moves a mark backwards: a late-discovered entry must not rewind it. */
+async function advanceWatermark(tx: Tx, advance: WatermarkAdvance): Promise<void> {
+  const { sourceType, cadence, accruedThrough } = advance;
+  const existing = await tx.accrualWatermark.findUnique({
+    where: { sourceType_cadence: { sourceType, cadence } },
+  });
+
+  if (existing !== null && existing.accruedThrough.getTime() >= accruedThrough.getTime()) {
+    return;
+  }
+
+  await tx.accrualWatermark.upsert({
+    where: { sourceType_cadence: { sourceType, cadence } },
+    create: { sourceType, cadence, accruedThrough },
+    update: { accruedThrough },
+  });
+}
+
 function hashProposal(proposal: JournalProposal): string {
   return createHash("sha256")
     .update(
@@ -106,10 +124,20 @@ export async function post(
     const { periodKey, lateDiscovered } = await resolvePeriod(tx, proposal.entryDate);
 
     // 3. Already posted? Return the prior entry untouched.
+    //
+    // The watermark still advances. A no-op means the entry exists, so the work
+    // this mark describes is genuinely done — leaving the mark behind would make
+    // the next run re-derive the same window forever, and only the key check
+    // would save it.
     const existing = await tx.journalEntry.findUnique({
       where: { idempotencyKey: proposal.idempotencyKey },
     });
-    if (existing !== null) return existing;
+    if (existing !== null) {
+      if (proposal.watermark !== undefined) {
+        await advanceWatermark(tx, proposal.watermark);
+      }
+      return existing;
+    }
 
     await ensurePeriod(tx, periodKey);
 
@@ -175,12 +203,7 @@ export async function post(
     // 6. Advance the watermark in the same transaction as the post it describes.
     //    Separately, a crash between the two replays the accrual forever.
     if (proposal.watermark !== undefined) {
-      const { sourceType, cadence, accruedThrough } = proposal.watermark;
-      await tx.accrualWatermark.upsert({
-        where: { sourceType_cadence: { sourceType, cadence } },
-        create: { sourceType, cadence, accruedThrough },
-        update: { accruedThrough },
-      });
+      await advanceWatermark(tx, proposal.watermark);
     }
 
     // 7. Audit.

@@ -21,7 +21,7 @@ import {
   TAX_PAYABLE,
 } from "../../ledger/accounts";
 import type { ProposedLine } from "../../ledger/invariants";
-import { post } from "../../ledger/post";
+import { post, type WatermarkAdvance } from "../../ledger/post";
 import type { PrismaClient } from "../../generated/prisma/client";
 
 export type GrnEvent = {
@@ -41,7 +41,11 @@ export type InvoiceEvent = {
   readonly totalPaise: number;
 };
 
-export async function postGrnAccepted(db: PrismaClient, event: GrnEvent): Promise<void> {
+export async function postGrnAccepted(
+  db: PrismaClient,
+  event: GrnEvent,
+  watermark?: WatermarkAdvance,
+): Promise<void> {
   const receivedValue = event.lines.reduce((sum, line) => sum + line.amountPaise, 0);
   if (receivedValue === 0) return;
 
@@ -70,12 +74,14 @@ export async function postGrnAccepted(db: PrismaClient, event: GrnEvent): Promis
     idempotencyKey: `grir:grn:${event.grnId}`,
     memo: `Goods received on ${event.grnId}`,
     lines,
+    ...(watermark === undefined ? {} : { watermark }),
   });
 }
 
 export async function postInvoiceReceived(
   db: PrismaClient,
   event: InvoiceEvent,
+  watermark?: WatermarkAdvance,
 ): Promise<void> {
   const lines: ProposedLine[] = [
     {
@@ -109,5 +115,6 @@ export async function postInvoiceReceived(
     idempotencyKey: `grir:invoice:${event.invoiceId}`,
     memo: `Invoice ${event.invoiceNumber} received`,
     lines,
+    ...(watermark === undefined ? {} : { watermark }),
   });
 }

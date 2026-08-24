@@ -17,6 +17,7 @@ import {
   gstBpsFor,
   gstinFor,
   SKUS,
+  PREPAID_TEMPLATES,
   UNAUTHORISED_ITEMS,
   VENDORS,
   type SkuSpec,
@@ -26,6 +27,7 @@ import type {
   Dataset,
   DiscountOfferRow,
   GrnLineRow,
+  PrepaidItemRow,
   GrnRow,
   GroundTruthRow,
   InvoiceLineRow,
@@ -171,6 +173,22 @@ export function generate(seed: number, options: GenerateOptions = {}): Dataset {
   const invoices: InvoiceRow[] = [];
   const invoiceLines: InvoiceLineRow[] = [];
   const discountOffers: DiscountOfferRow[] = [];
+
+  // Prepaid contracts, staggered across the batch window so the daily
+  // amortisation has balances running at every point in the month.
+  const prepaidItems: PrepaidItemRow[] = PREPAID_TEMPLATES.map((template, index) => {
+    const startMs = baseMs + index * 5 * DAY_MS;
+    const endMs = startMs + template.months * 30 * DAY_MS - DAY_MS;
+    return {
+      id: `pre${pad(index + 1, 3)}`,
+      description: template.description,
+      vendorId: null,
+      expenseCode: template.expenseCode,
+      totalPaise: template.totalPaise,
+      startDate: isoOf(startMs),
+      endDate: isoOf(endMs),
+    };
+  });
   const groundTruth: GroundTruthRow[] = [];
 
   const invoiceSerialByVendor = new Map<string, number>();
@@ -592,6 +610,7 @@ export function generate(seed: number, options: GenerateOptions = {}): Dataset {
     invoices,
     invoiceLines,
     discountOffers,
+    prepaidItems,
     groundTruth,
   };
 }

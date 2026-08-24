@@ -12,6 +12,7 @@ import type { Dataset } from "./types";
 /** Reverse dependency order — children before the rows they point at. */
 async function clear(db: PrismaClient): Promise<void> {
   await db.groundTruth.deleteMany();
+  await db.prepaidItem.deleteMany();
   await db.discountOffer.deleteMany();
   await db.invoiceLine.deleteMany();
   await db.invoice.deleteMany();
@@ -59,6 +60,14 @@ export async function persist(db: PrismaClient, dataset: Dataset): Promise<void>
     data: dataset.discountOffers.map((offer) => ({
       ...offer,
       expiresOn: new Date(offer.expiresOn),
+    })),
+  });
+
+  await db.prepaidItem.createMany({
+    data: dataset.prepaidItems.map((item) => ({
+      ...item,
+      startDate: new Date(item.startDate),
+      endDate: new Date(item.endDate),
     })),
   });
 

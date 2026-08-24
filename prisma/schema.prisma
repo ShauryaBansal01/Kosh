@@ -250,6 +250,34 @@ model DiscountOffer {
   invoice Invoice @relation(fields: [invoiceId], references: [id])
 }
 
+/// Something paid for up front and consumed over time — insurance, rent, a
+/// licence. Amortised daily by the SYSTEMATIC accrual, which never reverses.
+model PrepaidItem {
+  id           String   @id @default(cuid())
+  description  String
+  vendorId     String?
+  expenseCode  String
+  totalPaise   Int
+  startDate    DateTime
+  endDate      DateTime
+
+  @@index([startDate])
+}
+
+/// Run ledger — ARCHITECTURE §4. One row per job execution.
+model JobRun {
+  id          String    @id @default(cuid())
+  job         String
+  runKey      String    @unique
+  asOf        DateTime
+  startedAt   DateTime  @default(now())
+  finishedAt  DateTime?
+  entriesPosted Int     @default(0)
+  status      String
+
+  @@index([job, asOf])
+}
+
 // ─────────────────────────── ledger ───────────────────────────
 
 model Period {

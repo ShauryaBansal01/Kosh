@@ -243,3 +243,30 @@ good and is nearly useless: the model does not vary its confidence, so there is
 no spread to calibrate against. Reported as a limitation rather than dressed up
 as a 100% calibration result. Getting a real calibration curve needs harder or
 ambiguous cases than a batch where the evidence determines the answer.
+
+**D37 — Weekly cadence cut, its sources folded into monthly**
+PHASES.md makes weekly conditional on Phase 5 finishing early. It did not. The
+ESTIMATE sources weekly would have owned move to the monthly close, which already
+reverses. No source is left unowned — `SOURCE_OWNER` in jobs/runner.ts is the
+single register and `assertOwnedBy` throws if a cadence reaches for a source it
+does not own.
+
+**D38 — Prepaid balances are recognised before they are amortised**
+The first daily replay drove account 1200 to *negative* ₹6.79L: the job credited
+a prepaid asset every day that nothing had ever debited. Amortisation without
+recognition is halfway through a transaction. The daily job now posts
+Dr 1200 / Cr 1000 on the contract's start date (EVENT — the payment happened),
+and 1200 holds the unconsumed remainder, ₹14,56,899 at the end of the window.
+
+**D39 — An idempotent no-op still advances the watermark**
+`post()` returned the prior entry at step 3, before step 6. So when GR/IR events
+had already been posted by another path, every daily replay hit the no-op and the
+GRIR_EVENT watermark was never written at all — the job re-scanned the entire
+window every day, 91 times, saved only by the key check. A no-op means the entry
+exists, so the work the mark describes is genuinely done. The advance now happens
+on both paths, and never moves a mark backwards.
+
+**D40 — Job entry counts are measured from the ledger, not from attempts**
+The daily runner reported 19,185 entries against 1,163 actual rows, because it
+counted every `post()` call including no-ops. A replay that posts nothing is not
+a workload. Counted before-and-after from the journal instead.

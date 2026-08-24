@@ -212,6 +212,30 @@ export const UNAUTHORISED_ITEMS: readonly { description: string; ratePaise: numb
   { description: "Weighbridge charges", ratePaise: 35_000 },
 ];
 
+/**
+ * Paid up front and consumed over time. Account 6000 Operating Expenses unless
+ * the cost belongs somewhere more specific — cold storage is 5100 Freight.
+ */
+export const PREPAID_TEMPLATES: readonly {
+  description: string;
+  expenseCode: string;
+  totalPaise: number;
+  months: number;
+}[] = [
+  { description: "Godown fire & burglary insurance", expenseCode: "6000", totalPaise: 4_80_000_00, months: 12 },
+  { description: "Cold storage rental — Bhiwandi", expenseCode: "5100", totalPaise: 3_60_000_00, months: 6 },
+  { description: "Transit insurance — annual policy", expenseCode: "5100", totalPaise: 1_44_000_00, months: 12 },
+  { description: "Accounting software licence", expenseCode: "6000", totalPaise: 90_000_00, months: 12 },
+  { description: "Warehouse lease — advance rent", expenseCode: "6000", totalPaise: 6_00_000_00, months: 6 },
+  { description: "Weighbridge calibration contract", expenseCode: "6000", totalPaise: 36_000_00, months: 12 },
+  { description: "FSSAI licence renewal", expenseCode: "6000", totalPaise: 24_000_00, months: 12 },
+  { description: "Pest control — annual contract", expenseCode: "6000", totalPaise: 42_000_00, months: 12 },
+  { description: "Fleet insurance — delivery vans", expenseCode: "5100", totalPaise: 2_16_000_00, months: 12 },
+  { description: "Generator AMC", expenseCode: "6000", totalPaise: 54_000_00, months: 6 },
+  { description: "Quality lab testing retainer", expenseCode: "6000", totalPaise: 72_000_00, months: 6 },
+  { description: "Trade licence — municipal", expenseCode: "6000", totalPaise: 18_000_00, months: 12 },
+];
+
 export type VendorSpec = {
   readonly name: string;
   readonly stateCode: string;

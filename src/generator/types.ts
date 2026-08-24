@@ -89,6 +89,16 @@ export type DiscountOfferRow = {
   readonly expiresOn: string;
 };
 
+export type PrepaidItemRow = {
+  readonly id: string;
+  readonly description: string;
+  readonly vendorId: string | null;
+  readonly expenseCode: string;
+  readonly totalPaise: number;
+  readonly startDate: string;
+  readonly endDate: string;
+};
+
 export type PlantedDiscrepancy = {
   readonly type: ExceptionType;
   /** The PO line the discrepancy was planted against, where one exists. */
@@ -126,5 +136,6 @@ export type Dataset = {
   readonly invoices: readonly InvoiceRow[];
   readonly invoiceLines: readonly InvoiceLineRow[];
   readonly discountOffers: readonly DiscountOfferRow[];
+  readonly prepaidItems: readonly PrepaidItemRow[];
   readonly groundTruth: readonly GroundTruthRow[];
 };
