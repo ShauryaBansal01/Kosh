@@ -288,7 +288,7 @@ model GrIrResidual {
   expectedPaise   Int
   invoicedPaise   Int
   residualPaise   Int
-  varianceBps     Int
+  varianceBps     Int?
   status          ResidualStatus
   firstStrandedAt DateTime?
 

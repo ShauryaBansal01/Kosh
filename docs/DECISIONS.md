@@ -76,3 +76,23 @@ the monthly rests the Act actually specifies changes the number materially in th
 direction of understating a compliance exposure. That choice wants the Phase 7
 context of what is being reported and to whom, so it is made there rather than
 guessed here.
+
+**D16 — `reversesOnDate` is set when the original is created, never by an update**
+The reversal needs a back-reference and the original needs a forward one. Writing
+the original, then updating it to record its reversal date, would make journals
+mutable at exactly the moment P2 says they must not be. The date is derivable from
+the resolved period key before the insert, so both are written once.
+
+**D17 — Periods are created OPEN on first use**
+`post()` treats a period row that does not exist as open, and creates it at insert
+time. The alternative is a bootstrap step that must run before the first entry of
+every month; Phase 6 runs a daily job 30× across a month boundary and would trip on
+it. A period becomes meaningful only once something is posted into it or it is
+locked. Cost: no month can be pre-emptively closed before anything lands in it.
+
+**D18 — `trialBalance.ts` is a fourth file in `/src/ledger`**
+ARCHITECTURE §4 lists three. Gate 2 measures the trial balance, Gate 6 blocks the
+period close on it, and §9.2 exposes it as `getTrialBalance` — one implementation
+reading only from journal lines beats three. It derives every figure from
+JournalLine rather than a cached balance column, because a cached balance drifting
+from the journals is the exact failure a trial balance exists to detect.

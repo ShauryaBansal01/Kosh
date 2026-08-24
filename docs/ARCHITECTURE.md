@@ -317,6 +317,7 @@ Stated so a reviewer doesn't have to find them.
 - **SQLite, not Postgres.** Build-window choice. Concurrency guards are designed for both; three call sites would need advisory locks under real load.
 - **Single hurdle rate.** Real treasury uses a term structure. One configured rate here.
 - **Statutory logic is decision support, not tax advice.** Section 43B(h) has edge cases — GST treatment, the trader exclusion, deemed-acceptance disputes. The system flags the deadline and the exposure; a human makes the call. ITC reversal on vendor credit notes is never automated.
+- **MSMED 45-day term derived from the written-agreement flag alone.** §15 sets the ceiling at the *agreed* date, capped at 45 days. The vendor record carries a boolean, not an agreed-days field, so a written agreement is read as the full 45. This can only overstate the deadline, never understate it — the safe direction for a compliance flag — but a vendor with a 30-day agreement would be scheduled 15 days later than the statute permits.
 - **Single legal entity.** Multi-entity would add an entity dimension to every account and require intercompany elimination.
 - **Synthetic data.** Sanctioned by the track, and labels are what make the clearance rate measurable at all. Realism of the generator is argued, not assumed.
 - **Out of scope:** tiered discount ladders, spoilage estimation, invoice OCR breadth, reverse factoring.
