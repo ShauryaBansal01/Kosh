@@ -168,3 +168,38 @@ Detection should be deterministic — CONTEXT.md itself warns against the AI doi
 arithmetic a rule could do. The measurable gap is 85.6% type accuracy, plus the
 4.8% of reworded lines the scored matcher misses. If Phase 5 cannot beat 85.6%,
 that is the finding and it gets reported.
+
+**D28 — Gemini rather than Anthropic, behind a `TriageAgent` interface**
+The available credential is a Gemini key. Nothing in CONTEXT.md or the Track 04
+brief requires a particular provider — what is judged is the propose → verify →
+apply discipline, not the vendor. The swap cost one file because the model was
+always behind an interface. Cost: the structured-output call shape is Gemini's
+(`responseSchema` / `responseMimeType`) rather than portable.
+
+**D29 — Raw fetch, no SDK, for the model client**
+The wire shape was verified live against the API before any code was written,
+and retry/pacing had to be ours regardless — the endpoint returns transient 503s
+and enforces a per-day quota with its own `RetryInfo`. `adapters/gemini.ts` is
+~60 lines and adds no dependency to the AI layer.
+
+**D30 — Structural exception types are never auto-applied**
+PRICE_VARIANCE, QTY_VARIANCE_SHORT and QTY_VARIANCE_OVER can clear themselves
+under a confidence and rupee limit. MISSING_PO, DUPLICATE_INVOICE, MISSING_GRN
+and EXPIRED_PO never can, at any confidence: each is a question about whether the
+invoice should be paid at all, and that is a person's decision. This lowers the
+auto-apply rate, and the lower number is the correct one.
+
+**D31 — The verifier rejects the impossible, not the merely wrong**
+Each ExceptionType has a necessary condition decidable from the bundle — a price
+variance requires the billed rate to differ from the agreed rate; an expired
+order requires the invoice to post-date validity. The verifier checks those, plus
+that every cited figure appears in the evidence and that the residual recomputes.
+It cannot adjudicate between two types whose preconditions both hold — that
+ambiguity is precisely the judgement the model is there for. Stated plainly
+because a verifier claiming more than it does is worse than none: rejected
+proposals therefore still reach a human rather than being discarded.
+
+**D32 — The tests never call the API**
+`TriageAgent` is an interface and the suite drives a deterministic stub. A suite
+that needs a live key is a suite that stops being run — and the free-tier quota
+below would make it flaky regardless.

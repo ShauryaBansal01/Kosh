@@ -1,0 +1,175 @@
+/**
+ * Gemini REST client.
+ *
+ * Raw fetch rather than an SDK: the wire shape here was verified live against
+ * the API, retry behaviour has to be ours anyway (the endpoint returns transient
+ * 503s under load), and this keeps the dependency list at zero for the AI layer.
+ *
+ * Pricing is sourced, not guessed — ai.google.dev/gemini-api/docs/pricing,
+ * checked 2026-08-25. Introductory rates run to 2026-12-31.
+ */
+
+const ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models";
+
+export const GEMINI_MODEL = "gemini-3.7-flash";
+
+/** USD per 1M tokens. Thinking tokens bill as output. */
+export const PRICING = {
+  inputPerMillionUsd: 0.75,
+  outputPerMillionUsd: 3.75,
+} as const;
+
+export type JsonSchema = Record<string, unknown>;
+
+export type GeminiUsage = {
+  readonly promptTokens: number;
+  readonly outputTokens: number;
+  readonly thinkingTokens: number;
+};
+
+export type GeminiResult = {
+  readonly text: string;
+  readonly usage: GeminiUsage;
+  readonly latencyMs: number;
+};
+
+export type GeminiOptions = {
+  readonly model?: string;
+  readonly thinkingLevel?: "low" | "high";
+  readonly maxAttempts?: number;
+};
+
+export function costUsd(usage: GeminiUsage): number {
+  const input = (usage.promptTokens / 1_000_000) * PRICING.inputPerMillionUsd;
+  // Thinking is billed as output even though it never appears in the response.
+  const output =
+    ((usage.outputTokens + usage.thinkingTokens) / 1_000_000) * PRICING.outputPerMillionUsd;
+  return input + output;
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const RETRYABLE = new Set([429, 500, 502, 503, 504]);
+
+/**
+ * Requests are paced rather than fired in a burst. The account's limit is per
+ * minute, so eight concurrent calls trip it instantly however patient the retry
+ * afterwards — spacing the starts is what actually keeps us under it.
+ */
+const MIN_REQUEST_INTERVAL_MS = 1_500;
+let nextSlot = 0;
+
+async function takeSlot(): Promise<void> {
+  const now = Date.now();
+  const slot = Math.max(now, nextSlot);
+  nextSlot = slot + MIN_REQUEST_INTERVAL_MS;
+  if (slot > now) await sleep(slot - now);
+}
+
+/** The API says how long to wait; obey it instead of guessing. */
+function serverRetryDelayMs(body: string): number | null {
+  try {
+    const parsed = JSON.parse(body) as {
+      error?: { details?: { "@type"?: string; retryDelay?: string }[] };
+    };
+    const info = parsed.error?.details?.find((detail) =>
+      detail["@type"]?.includes("RetryInfo"),
+    );
+    const match = /^(\d+(?:\.\d+)?)s$/.exec(info?.retryDelay ?? "");
+    return match?.[1] === undefined ? null : Math.ceil(Number(match[1]) * 1_000);
+  } catch {
+    return null;
+  }
+}
+
+export function apiKey(): string {
+  const key = process.env["GEMINI_API_KEY"];
+  if (key === undefined || key.trim().length === 0) {
+    throw new Error(
+      "GEMINI_API_KEY is not set. Add it to .env (gitignored) — see .env.example.",
+    );
+  }
+  return key.trim();
+}
+
+/**
+ * One structured-output call. `schema` constrains the response, so the model
+ * cannot return a type outside the enum — malformed output is prevented at the
+ * decode step rather than validated afterwards.
+ */
+export async function generateJson(
+  prompt: string,
+  schema: JsonSchema,
+  options: GeminiOptions = {},
+): Promise<GeminiResult> {
+  const model = options.model ?? GEMINI_MODEL;
+  const maxAttempts = options.maxAttempts ?? 6;
+
+  const generationConfig: Record<string, unknown> = {
+    responseMimeType: "application/json",
+    responseSchema: schema,
+    temperature: 0,
+  };
+  if (options.thinkingLevel !== undefined) {
+    generationConfig["thinkingConfig"] = { thinkingLevel: options.thinkingLevel };
+  }
+
+  const body = JSON.stringify({
+    contents: [{ parts: [{ text: prompt }] }],
+    generationConfig,
+  });
+
+  let lastError = "";
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    await takeSlot();
+    const startedAt = Date.now();
+
+    const response = await fetch(`${ENDPOINT}/${model}:generateContent`, {
+      method: "POST",
+      headers: { "x-goog-api-key": apiKey(), "content-type": "application/json" },
+      body,
+    });
+
+    const raw = await response.text();
+
+    if (response.ok) {
+      const parsed = JSON.parse(raw) as {
+        candidates?: { content?: { parts?: { text?: string }[] } }[];
+        usageMetadata?: {
+          promptTokenCount?: number;
+          candidatesTokenCount?: number;
+          thoughtsTokenCount?: number;
+        };
+      };
+
+      const text = parsed.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (text === undefined) {
+        throw new Error(`gemini: ${model} returned no content`);
+      }
+
+      return {
+        text,
+        latencyMs: Date.now() - startedAt,
+        usage: {
+          promptTokens: parsed.usageMetadata?.promptTokenCount ?? 0,
+          outputTokens: parsed.usageMetadata?.candidatesTokenCount ?? 0,
+          thinkingTokens: parsed.usageMetadata?.thoughtsTokenCount ?? 0,
+        },
+      };
+    }
+
+    lastError = `HTTP ${response.status}: ${raw.slice(0, 200)}`;
+
+    if (!RETRYABLE.has(response.status) || attempt === maxAttempts) {
+      throw new Error(`gemini: ${lastError}`);
+    }
+
+    // The server's own RetryInfo where it gives one, exponential backoff where
+    // it does not. Guessing shorter than the stated delay just burns an attempt.
+    const stated = serverRetryDelayMs(raw);
+    await sleep(stated ?? 1_000 * 2 ** (attempt - 1));
+  }
+
+  throw new Error(`gemini: exhausted ${maxAttempts} attempts — ${lastError}`);
+}
