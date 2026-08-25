@@ -304,3 +304,32 @@ a CAS claim on the note's applied total in the service. Belt and braces on SQLit
 (D7), but written for Postgres where two schedulers really can reach one note.
 Tested: three payables of ₹400 against a ₹500 note apply ₹400 + ₹100 and the
 third gets nothing.
+
+**D46 — The provider simulator is an idempotent sink, not a mock**
+`adapters/razorpay.ts` keys payouts by idempotency key and returns the same
+payout on a repeat. That is the property real providers guarantee and the one the
+whole client design rests on. A mock returning whatever the test asked for would
+let a client that pays twice pass Gate 8. Its injected timeout also records the
+payout *before* failing — because that is the trap: a timeout means the outcome
+is unknown, not that nothing happened.
+
+**D47 — Recovery probes; it never re-sends**
+After a crash an attempt in CREATED is indistinguishable from one in SUBMITTED —
+the process died without recording what it did. There is no way to tell from our
+own state, so the recovery path asks the provider. The only branch that permits
+sending again is the one where the provider says it never heard of the key, and
+that is legitimate because it was told to us rather than assumed.
+
+**D48 — Gate 8 counts payouts at the provider, not in our own tables**
+Our records agreeing with themselves proves nothing; the failure being guarded
+against is money leaving twice while the books show one payment. Every chaos
+assertion counts `provider.ledger()` and then requires our journal count to equal
+it.
+
+**D49 — A claimed-but-unattempted payable is released, not left in PAYING**
+Found by the chaos test. A crash between the CAS claim and the attempt row
+leaves a payable in PAYING that the CAS will not re-claim and the probe has no
+key to ask about — stranded silently and never paid. Releasing it is safe because
+submission happens strictly after the attempt is written, so nothing can have
+gone out. Runs last in reconcile, after the probe pass has claimed everything it
+owns.
