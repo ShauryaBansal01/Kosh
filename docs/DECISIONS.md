@@ -333,3 +333,15 @@ key to ask about — stranded silently and never paid. Releasing it is safe beca
 submission happens strictly after the attempt is written, so nothing can have
 gone out. Runs last in reconcile, after the probe pass has claimed everything it
 owns.
+
+**D50 — A hand-written index needs a test, because migrations forget it**
+Dropping the unused `attemptCount` column silently deleted the partial unique
+index that enforces one live payment attempt per payable. SQLite implements
+DROP COLUMN by rebuilding the table, and Prisma restores only the indexes present
+in the schema language — that index is raw SQL from the first migration, so it
+vanished. The chaos suite caught it immediately. It is now re-created in the
+offending migration and asserted by `tests/invariants/partial-index.test.ts`.
+Any future rebuild of PaymentAttempt must re-add it.
+
+The general lesson: a guarantee expressed outside the schema is a guarantee the
+schema tool will eventually remove.

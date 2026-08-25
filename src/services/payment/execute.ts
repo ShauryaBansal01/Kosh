@@ -141,9 +141,15 @@ export async function payOnce(
 
   // 2. One live attempt per payable — the partial unique index enforces it even
   //    if this code is wrong.
+  //
+  //    ORDERING INVARIANT: the attempt row is written strictly before any
+  //    submission. `releaseOrphanedClaims` in probe.ts depends on it — a payable
+  //    in PAYING with no attempt is treated as never submitted and released back
+  //    to SCHEDULED. Submit before writing this row and that release will hand
+  //    out a second payout for money already gone.
   await db.paymentAttempt.upsert({
     where: { idempotencyKey: key },
-    create: { payableId, idempotencyKey: key, status: "CREATED", attemptCount: 1 },
+    create: { payableId, idempotencyKey: key, status: "CREATED" },
     update: {},
   });
   crashIf(options, "AFTER_ATTEMPT_CREATED");

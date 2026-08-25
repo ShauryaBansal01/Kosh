@@ -413,7 +413,6 @@ model PaymentAttempt {
   payableId      String
   idempotencyKey String        @unique
   status         AttemptStatus
-  attemptCount   Int           @default(1)
   providerRef    String?
   createdAt      DateTime      @default(now())
 
