@@ -18,7 +18,7 @@ beforeAll(async () => {
   harness = makeTestDb();
   db = harness.db;
   await persist(db, dataset);
-}, 60_000);
+}, 120_000);
 
 afterAll(async () => {
   await harness.cleanup();

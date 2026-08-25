@@ -1,0 +1,40 @@
+{"id":"q01","question":"Do the books balance?","expectedTool":"getTrialBalance"}
+{"id":"q02","question":"Is the trial balance zero?","expectedTool":"getTrialBalance"}
+{"id":"q03","question":"Show me the trial balance for 2026-06.","expectedTool":"getTrialBalance","expectedParams":{"periodKey":"2026-06"}}
+{"id":"q04","question":"Is anything out of balance in the ledger?","expectedTool":"getTrialBalance"}
+{"id":"q05","question":"What is sitting in the GR/IR clearing account?","expectedTool":"getAccountBalance","expectedParams":{"accountCode":"2100"}}
+{"id":"q06","question":"What is our accounts payable balance?","expectedTool":"getAccountBalance","expectedParams":{"accountCode":"2000"}}
+{"id":"q07","question":"How much is left in prepaid expenses?","expectedTool":"getAccountBalance","expectedParams":{"accountCode":"1200"}}
+{"id":"q08","question":"What is the balance on vendor advances?","expectedTool":"getAccountBalance","expectedParams":{"accountCode":"1300"}}
+{"id":"q09","question":"How much inventory value is on the books?","expectedTool":"getAccountBalance","expectedParams":{"accountCode":"1100"}}
+{"id":"q10","question":"How much is stuck in GR/IR reconciliation?","expectedTool":"getGrIrAging"}
+{"id":"q11","question":"Show me the GR/IR aging.","expectedTool":"getGrIrAging"}
+{"id":"q12","question":"What has been unreconciled for more than 30 days?","expectedTool":"getGrIrAging","expectedParams":{"minDays":31}}
+{"id":"q13","question":"How many receipt lines are stranded?","expectedTool":"getGrIrAging"}
+{"id":"q14","question":"Which GR/IR balances have been sitting there over 60 days?","expectedTool":"getGrIrAging","expectedParams":{"minDays":61}}
+{"id":"q15","question":"What payments are due in the next 30 days?","expectedTool":"getPayablesSchedule"}
+{"id":"q16","question":"Show me the payment schedule for the next fortnight.","expectedTool":"getPayablesSchedule","expectedParams":{"days":14}}
+{"id":"q17","question":"What do we owe over the next 90 days?","expectedTool":"getPayablesSchedule","expectedParams":{"days":90}}
+{"id":"q18","question":"How much cash do we have right now?","expectedTool":"getCashPosition"}
+{"id":"q19","question":"What is the bank balance?","expectedTool":"getCashPosition"}
+{"id":"q20","question":"Project our cash over the next 60 days.","expectedTool":"getCashProjection","expectedParams":{"days":60}}
+{"id":"q21","question":"What will we have left in cash after the next month of payments?","expectedTool":"getCashProjection"}
+{"id":"q22","question":"How much can we safely spend this month?","expectedTool":"getDisbursableCapacity"}
+{"id":"q23","question":"What is our disbursable headroom?","expectedTool":"getDisbursableCapacity"}
+{"id":"q24","question":"How much is actually safe to disburse over the next 45 days?","expectedTool":"getDisbursableCapacity","expectedParams":{"days":45}}
+{"id":"q25","question":"If I want to spend money this quarter, what capacity do I have?","expectedTool":"getDisbursableCapacity"}
+{"id":"q26","question":"Which vendor do we owe the most to?","expectedTool":"getVendorExposure"}
+{"id":"q27","question":"Show me our top 10 supplier exposures.","expectedTool":"getVendorExposure","expectedParams":{"limit":10}}
+{"id":"q28","question":"What is our exposure to Anand Fresh Produce?","expectedTool":"getVendorExposure","expectedParams":{"vendorName":"Anand Fresh Produce"}}
+{"id":"q29","question":"How accurate have our accruals been?","expectedTool":"getAccrualAccuracy"}
+{"id":"q30","question":"How did the month-end estimate compare to what actually came in?","expectedTool":"getAccrualAccuracy"}
+{"id":"q31","question":"Where is the money going?","expectedTool":"getExpenseByAccount"}
+{"id":"q32","question":"What is our biggest expense category?","expectedTool":"getExpenseByAccount"}
+{"id":"q33","question":"Break down spend by account for 2026-06.","expectedTool":"getExpenseByAccount","expectedParams":{"periodKey":"2026-06"}}
+{"id":"q34","question":"Are there any early payment discounts available?","expectedTool":"getDiscountOpportunities"}
+{"id":"q35","question":"What discount offers are on the table?","expectedTool":"getDiscountOpportunities"}
+{"id":"q36","question":"How much could we save by paying early?","expectedTool":"getDiscountOpportunities"}
+{"id":"q37","question":"What is our MSME exposure?","expectedTool":"getStatutoryExposure"}
+{"id":"q38","question":"Are we late paying any small suppliers?","expectedTool":"getStatutoryExposure"}
+{"id":"q39","question":"How much deduction is at risk under 43B(h)?","expectedTool":"getStatutoryExposure"}
+{"id":"q40","question":"Do we have any statutory compliance problems with vendor payments?","expectedTool":"getStatutoryExposure"}

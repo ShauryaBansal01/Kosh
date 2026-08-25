@@ -14,9 +14,12 @@ let harness: TestDb;
 let db: PrismaClient;
 
 beforeAll(() => {
+  // makeTestDb shells out to `prisma migrate deploy` the first time a worker
+  // needs a template. Under a full parallel run that is well past vitest's
+  // 10s hook default.
   harness = makeTestDb();
   db = harness.db;
-});
+}, 120_000);
 
 afterAll(async () => {
   await harness.cleanup();

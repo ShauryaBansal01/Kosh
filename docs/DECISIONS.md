@@ -345,3 +345,44 @@ Any future rebuild of PaymentAttempt must re-add it.
 
 The general lesson: a guarantee expressed outside the schema is a guarantee the
 schema tool will eventually remove.
+
+**D51 — The catalogue is an allowlist, and parameters are untrusted input**
+Twelve functions, each with a closed schema and bounded fields. A tool name
+outside `TOOL_NAMES` has no code path and there is no generated SQL to fall back
+to. Parameters arrive from a language model, so they are validated exactly as any
+other untrusted input: strictly, at the boundary, throwing with a message that
+names what was wrong. `getGrIrAging({minDays})` selects among *fixed* buckets
+rather than accepting an arbitrary window — the model chooses from a menu, it
+does not compose a query.
+
+**D52 — The provenance gate suppresses; it does not caveat**
+An answer containing a figure absent from the tool result is withheld entirely.
+Showing it with a warning would be worse than showing nothing, because a figure a
+controller cannot trace will be acted on regardless of the warning attached to
+it. The tool result survives suppression so the defect stays diagnosable.
+
+**D53 — The gate's small-number allowance is a deliberate, narrow hole**
+Ordinals up to 10, the number 100, and plausible years pass without support,
+because "the top 3 vendors" is ordinary prose and suppressing it would reject
+correct answers for saying "third". Nothing above 100 passes unsupported, so no
+monetary amount can slip through. A test pins that: 4500 against figures [1,2,3]
+is rejected.
+
+**D54 — The gate was adjusted twice after measurement, and both times it was
+number *extraction* that was wrong, not the rule**
+Stated plainly because tuning a verifier against the eval that scores it is how
+verifiers stop meaning anything.
+ · Run 1 suppressed three correct answers: "31-60" read as 31 and −60, dates read
+   as negatives, and "43B(h)" read as 43. The parser was treating separators as
+   minus signs and identifiers as quantities.
+ · Run 2 suppressed one: a tool truncates its row list to 20 without declaring
+   that count as a figure, so a narration saying "20" was quoting the result.
+Neither change loosened what counts as a figure — a bare amount is still checked
+against the result, and the fabricated-figure tests still pass unchanged.
+
+**D55 — One eval miss is an ambiguous golden, and it stays a miss**
+q19 "What is the bank balance?" expects `getCashPosition`; the model chose
+`getAccountBalance({accountCode: "1000"})`. Both return the identical figure,
+because account 1000 *is* the bank. The golden set is ambiguous there, not the
+model wrong — but relabelling the expected answer to match the output is how eval
+sets stop measuring anything, so it is left scored as a miss.
