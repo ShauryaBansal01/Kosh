@@ -386,3 +386,12 @@ q19 "What is the bank balance?" expects `getCashPosition`; the model chose
 because account 1000 *is* the bank. The golden set is ambiguous there, not the
 model wrong — but relabelling the expected answer to match the output is how eval
 sets stop measuring anything, so it is left scored as a miss.
+
+**D56 — The suite is capped at 4 workers with generous timeouts**
+Several suites drive a real SQLite database through `ledger.post`, one
+transaction at a time, and each worker shells out to `prisma migrate deploy` to
+seed its template. Under full parallelism they contended for the disk and blew
+vitest's 5s default, producing failures that came and went between runs. Capped
+and given room. A determinate suite is worth more than a fast one — a flaky red
+is indistinguishable from a real regression, and Gate 10 asks for numbers
+regenerated reproducibly from a clean database.
