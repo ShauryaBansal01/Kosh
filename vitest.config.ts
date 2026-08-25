@@ -11,6 +11,6 @@ export default defineConfig({
     // A determinate suite is worth more than a fast one.
     testTimeout: 60_000,
     hookTimeout: 120_000,
-    poolOptions: { threads: { maxThreads: 4 } },
+    maxWorkers: 4,
   },
 });

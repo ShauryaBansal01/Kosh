@@ -395,3 +395,32 @@ vitest's 5s default, producing failures that came and went between runs. Capped
 and given room. A determinate suite is worth more than a fast one — a flaky red
 is indistinguishable from a real regression, and Gate 10 asks for numbers
 regenerated reproducibly from a clean database.
+
+**D57 — Triage annotates the exception register, so metrics need no API calls**
+`ExceptionRecord` carries aiProposedType, aiConfidenceBps, verifierResult and
+resolution. Triage now writes them. Without that, every AI figure in the report
+would require 112 live calls to regenerate, and Gate 10 asks for numbers
+reproducible from a clean database. `--with-ai` re-runs triage when a fresh pass
+is wanted.
+
+**D58 — The metrics harness disagreed with Phase 5, and the harness was wrong**
+Metrics reported AI and rules at an identical 89.2%; Phase 5 had independently
+measured 92.2% against 85.6%. The cause: a line-level exception knows its PO, not
+its invoice, and scoring resolved it via `poLine.poId` against ground truth keyed
+on invoice id. Every line-level row fell out — 65 invoices scored instead of 90 —
+and because AI and rules lost the same rows, they collapsed to the same figure.
+
+Nothing crashed, no test failed, and 89.2% is a believable number. It was caught
+only because the same quantity had been measured twice by different routes and
+the two disagreed. That is the argument for computing a headline figure through
+two independent paths: the disagreement is the signal.
+
+**D59 — AI cost is reported per stage, never blended**
+Triage costs ₹0.0273 per invoice over 200 invoices; Q&A costs ₹0.0513 per
+question over 40. Summing them and dividing by invoice count gives a number that
+answers neither question. The README carries both, labelled with what each covers.
+
+**D60 — The 514s triage figure is rate limiting, not compute**
+The free tier allows 15 requests per minute; the model answers in about a second.
+Reporting 514s as throughput without that context would misrepresent the system's
+speed by an order of magnitude, so the README says which of the two it is.

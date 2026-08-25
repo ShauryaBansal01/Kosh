@@ -12,6 +12,7 @@
  */
 
 import { startOfDay } from "../../domain/period";
+import type { ExceptionType, Resolution, VerifierResult } from "../../generated/prisma/enums";
 import { verify, type Verdict } from "../../ai/verifier";
 import type { Proposal, TriageAgent } from "../../ai/triage-agent";
 import { applyResolution, autoAppliable, type ApplyPolicy } from "./applier";
@@ -189,6 +190,46 @@ export type TriageProgress = {
   readonly elapsedMs: number;
 };
 
+/**
+ * Writes the proposal back onto the exception it was about.
+ *
+ * The schema carries aiProposedType, aiConfidenceBps, verifierResult and
+ * resolution precisely so the run's outcome survives the process that produced
+ * it. Without this, every AI figure in the metrics report would require 112 live
+ * API calls to regenerate, and Gate 10 asks for numbers reproducible from a
+ * clean database.
+ */
+async function recordOnException(
+  db: PrismaClient,
+  outcome: TriageOutcome,
+  indexInScope: number,
+): Promise<void> {
+  // Matched within its own anchor. A line-level exception hangs from its
+  // residual and an invoice-level one from the invoice; searching both at once
+  // and indexing across the mixed list pairs proposals with the wrong rows.
+  const where =
+    outcome.poLineId !== null
+      ? { residual: { is: { poLineId: outcome.poLineId } } }
+      : { invoiceId: outcome.invoiceId };
+
+  const candidates = await db.exceptionRecord.findMany({ where, orderBy: { id: "asc" } });
+  const record = candidates[indexInScope] ?? candidates[0];
+  if (record === undefined) return;
+
+  await db.exceptionRecord.update({
+    where: { id: record.id },
+    data: {
+      aiProposedType: (outcome.proposal?.type ?? null) as ExceptionType | null,
+      aiConfidenceBps:
+        outcome.proposal === null ? null : Math.round(outcome.proposal.confidence * 10_000),
+      verifierResult: (outcome.verdict?.result ?? "NOT_RUN") as VerifierResult,
+      resolution: outcome.resolution as Resolution,
+      evidenceHash: outcome.evidenceHash,
+      reason: outcome.proposal?.rationale ?? outcome.notAppliedReason ?? record.reason,
+    },
+  });
+}
+
 export async function runTriage(
   db: PrismaClient,
   agent: TriageAgent,
@@ -320,6 +361,16 @@ export async function runTriage(
     report(outcome);
     return outcome;
   });
+
+  // After the pass, so a crash mid-run leaves the register untouched rather than
+  // half-annotated.
+  const seen = new Map<string, number>();
+  for (const outcome of outcomes) {
+    const scope = outcome.poLineId ?? `invoice:${outcome.invoiceId}`;
+    const index = seen.get(scope) ?? 0;
+    seen.set(scope, index + 1);
+    await recordOnException(db, outcome, index);
+  }
 
   return { agent: agent.name, outcomes, wallClockMs: Date.now() - startedAt };
 }
