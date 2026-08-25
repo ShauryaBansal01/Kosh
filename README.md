@@ -112,7 +112,16 @@ Each of these is a test that fails the build, not a convention:
 - **Statutory logic is decision support, not tax advice.** §43B(h) has edge cases — GST treatment, the trader exclusion, deemed acceptance. The system flags a date and an exposure; a human decides. ITC reversal is never automated.
 - **Single legal entity.** Multi-entity needs an entity dimension on every account.
 
-Every non-obvious choice, and every bug found by measuring rather than by reading, is recorded in [`docs/DECISIONS.md`](docs/DECISIONS.md).
+Every non-obvious choice, and every bug found by measuring rather than by reading, is recorded in [`docs/DECISIONS.md`](docs/DECISIONS.md) — 60 entries, including the four occasions a measurement disagreed with another measurement and the disagreement turned out to be the useful part.
+
+## Documents
+
+| | |
+|---|---|
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | layering, data model, the single write path, invariants |
+| [`docs/DECISIONS.md`](docs/DECISIONS.md) | every non-obvious decision, with what it costs |
+| [`docs/DEMO.md`](docs/DEMO.md) | five-minute demo script |
+| [`docs/PHASES.md`](docs/PHASES.md) | the twelve-day build plan and its gates |
 
 ---
 
