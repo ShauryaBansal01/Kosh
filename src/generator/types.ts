@@ -99,6 +99,18 @@ export type PrepaidItemRow = {
   readonly endDate: string;
 };
 
+export type SettlementRow = {
+  readonly id: string;
+  readonly payableId: string;
+  readonly invoiceId: string;
+  readonly paidPaise: number;
+  readonly liabilityPaise: number;
+  readonly settledOn: string;
+  readonly providerRef: string;
+  /** True when this settlement deliberately overpays — labelled, like everything else. */
+  readonly plantedOverpayment: boolean;
+};
+
 export type PlantedDiscrepancy = {
   readonly type: ExceptionType;
   /** The PO line the discrepancy was planted against, where one exists. */
@@ -137,5 +149,6 @@ export type Dataset = {
   readonly invoiceLines: readonly InvoiceLineRow[];
   readonly discountOffers: readonly DiscountOfferRow[];
   readonly prepaidItems: readonly PrepaidItemRow[];
+  readonly settlements: readonly SettlementRow[];
   readonly groundTruth: readonly GroundTruthRow[];
 };

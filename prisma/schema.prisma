@@ -389,6 +389,23 @@ model Payable {
   invoice      Invoice                @relation(fields: [invoiceId], references: [id])
   attempts     PaymentAttempt[]
   applications DebitNoteApplication[]
+  settlements  Settlement[]
+}
+
+/// What the provider says it actually moved. In Phase 7 the generator writes
+/// these; Phase 8's payment execution populates them from real confirmations.
+/// Either way this is the input the reconcile job compares against the ledger,
+/// and where an overpayment first becomes visible.
+model Settlement {
+  id          String   @id @default(cuid())
+  payableId   String
+  paidPaise   Int
+  settledOn   DateTime
+  providerRef String   @unique
+
+  payable Payable @relation(fields: [payableId], references: [id])
+
+  @@index([payableId])
 }
 
 model PaymentAttempt {

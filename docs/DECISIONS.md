@@ -270,3 +270,37 @@ on both paths, and never moves a mark backwards.
 The daily runner reported 19,185 entries against 1,163 actual rows, because it
 counted every `post()` call including no-ops. A replay that posts nothing is not
 a workload. Counted before-and-after from the journal instead.
+
+**D41 — `Settlement` is the Phase 7→8 seam, not a stub**
+Gate 7 needs an overpayment, and overpayments come from payments — but payment
+execution is Phase 8, which CONTEXT.md lists as cut-first. `Settlement` records
+what the provider says it moved, which is exactly the input the hourly reconcile
+job compares against the ledger in ARCHITECTURE §10. The generator writes them
+today; Phase 8 populates them from real confirmations. Nothing downstream
+changes.
+
+**D42 — Compliance is a hard override, evaluated after yield**
+`decide()` computes the APR, checks it against the hurdle, and only then asks
+whether taking the offer would breach a statutory date. If it would, the offer is
+forfeited outright — no weighting, no score. A scheduler that trades a compliance
+breach for basis points looks clever until it is a penalty. Measured: 7 offers
+forfeited, worth ₹5,661.
+
+**D43 — What compliance costs is reported, not hidden**
+The first run showed "given up for compliance ₹0" while forfeiting 7 offers,
+because the forfeit branch never computed the value. That makes the override look
+free. `discountForfeitedPaise` now records what was surrendered, so the P7
+guarantee has a price attached to it.
+
+**D44 — Deduction preserved is reported only where the regime binds**
+₹7,59,838 is the tax effect over the 66 MSME-covered payables, not over all 190.
+Quoting it batch-wide would credit the scheduler for invoices no regime was ever
+going to disallow. The 100% compliance figure is also flagged as true *by
+construction* — the gate forces it — rather than presented as an achievement.
+
+**D45 — Three guards on netting, at three levels**
+`UNIQUE(debitNoteId, payableId)` at the DB, `assertWithinFace` in the domain, and
+a CAS claim on the note's applied total in the service. Belt and braces on SQLite
+(D7), but written for Postgres where two schedulers really can reach one note.
+Tested: three payables of ₹400 against a ₹500 note apply ₹400 + ₹100 and the
+third gets nothing.

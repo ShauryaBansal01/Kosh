@@ -12,6 +12,11 @@ import type { Dataset } from "./types";
 /** Reverse dependency order — children before the rows they point at. */
 async function clear(db: PrismaClient): Promise<void> {
   await db.groundTruth.deleteMany();
+  await db.debitNoteApplication.deleteMany();
+  await db.debitNote.deleteMany();
+  await db.settlement.deleteMany();
+  await db.paymentAttempt.deleteMany();
+  await db.payable.deleteMany();
   await db.prepaidItem.deleteMany();
   await db.discountOffer.deleteMany();
   await db.invoiceLine.deleteMany();
@@ -68,6 +73,35 @@ export async function persist(db: PrismaClient, dataset: Dataset): Promise<void>
       ...item,
       startDate: new Date(item.startDate),
       endDate: new Date(item.endDate),
+    })),
+  });
+
+  // Payables the settlements point at. Created here because a settlement is a
+  // record of money already moved, and it must reference something real.
+  await db.payable.createMany({
+    data: dataset.settlements.map((settlement) => {
+      const invoice = dataset.invoices.find((row) => row.id === settlement.invoiceId);
+      return {
+        id: settlement.payableId,
+        invoiceId: settlement.invoiceId,
+        amountPaise: settlement.liabilityPaise,
+        netAmountPaise: settlement.liabilityPaise,
+        creditDueDate: new Date(
+          Date.parse(invoice?.invoiceDate ?? settlement.settledOn) +
+            (invoice?.creditDays ?? 30) * 86_400_000,
+        ),
+        status: "PAID" as const,
+      };
+    }),
+  });
+
+  await db.settlement.createMany({
+    data: dataset.settlements.map((settlement) => ({
+      id: settlement.id,
+      payableId: settlement.payableId,
+      paidPaise: settlement.paidPaise,
+      settledOn: new Date(settlement.settledOn),
+      providerRef: settlement.providerRef,
     })),
   });
 

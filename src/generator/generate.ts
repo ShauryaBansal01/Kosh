@@ -28,6 +28,7 @@ import type {
   DiscountOfferRow,
   GrnLineRow,
   PrepaidItemRow,
+  SettlementRow,
   GrnRow,
   GroundTruthRow,
   InvoiceLineRow,
@@ -600,6 +601,40 @@ export function generate(seed: number, options: GenerateOptions = {}): Dataset {
     }
   }
 
+  // ── Settlements ────────────────────────────────────────────────────────────
+  // What the provider reports having moved. Most match the liability exactly;
+  // a labelled few overpay, which is what the netting path recovers. Only clean,
+  // PO-backed invoices are settled — paying an invoice still in dispute would be
+  // an unlabelled deviation of its own.
+  const settlements: SettlementRow[] = [];
+  const settleable = groundTruth
+    .filter((row) => row.isClean)
+    .map((row) => invoices.find((invoice) => invoice.id === row.invoiceId))
+    .filter((invoice): invoice is InvoiceRow => invoice !== undefined)
+    .slice(0, 60);
+
+  const overpaidIndexes = new Set(rng.shuffle(settleable.map((_, i) => i)).slice(0, 6));
+
+  settleable.forEach((invoice, index) => {
+    const overpaid = overpaidIndexes.has(index);
+    // Between 0.5% and 4% too much — a transposed digit or a stale rate, not a
+    // second payment. Always above the materiality floor so it is recoverable.
+    const excess = overpaid
+      ? Math.max(15_000, Math.round((invoice.totalPaise * rng.int(50, 400)) / 10_000))
+      : 0;
+
+    settlements.push({
+      id: `stl${pad(index + 1, 4)}`,
+      payableId: `pay-${invoice.id}`,
+      invoiceId: invoice.id,
+      paidPaise: invoice.totalPaise + excess,
+      liabilityPaise: invoice.totalPaise,
+      settledOn: isoOf(Date.parse(invoice.invoiceDate) + rng.int(10, 45) * DAY_MS),
+      providerRef: `PROV-${pad(index + 1, 6)}`,
+      plantedOverpayment: overpaid,
+    });
+  });
+
   return {
     seed,
     vendors,
@@ -611,6 +646,7 @@ export function generate(seed: number, options: GenerateOptions = {}): Dataset {
     invoiceLines,
     discountOffers,
     prepaidItems,
+    settlements,
     groundTruth,
   };
 }
