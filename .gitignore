@@ -1,16 +1,70 @@
+# ── dependencies ──────────────────────────────────────────────────────────────
 node_modules/
+.pnp
+.pnp.*
+
+# ── build output ──────────────────────────────────────────────────────────────
 .next/
 out/
+build/
+dist/
+
+# ── generated code ────────────────────────────────────────────────────────────
+# The Prisma client is rebuilt by the postinstall script, so it never belongs in
+# a diff — 20-odd files regenerated on every schema change.
+src/generated/
+
+# Next.js writes this on first run; tsconfig references it and it reappears.
+next-env.d.ts
+
+# ── local database ────────────────────────────────────────────────────────────
+# SQLite keeps two sidecar files alongside the database in WAL mode. Committing
+# any of the three publishes the batch and makes `npm run metrics` non-reproducible
+# for anyone who clones — the point is that they regenerate it from seed 42.
 *.db
 *.db-journal
+*.db-wal
+*.db-shm
 prisma/*.db
+prisma/*.db-journal
+prisma/*.db-wal
+prisma/*.db-shm
+
+# Prisma keeps a shadow database and local overrides here.
+prisma/.env
+
+# ── secrets ───────────────────────────────────────────────────────────────────
+# GEMINI_API_KEY lives in .env. The example file is committed deliberately and
+# carries an empty value, so the negation below must stay after the patterns.
 .env
-.env.local
+.env.*
+!.env.example
+
+# ── test and coverage artefacts ───────────────────────────────────────────────
 coverage/
+.nyc_output/
 *.tsbuildinfo
+.vitest-cache/
 
-/src/generated/prisma
+# ── logs ──────────────────────────────────────────────────────────────────────
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
 
-# generated Prisma client — rebuilt by the postinstall script
-src/generated/
-next-env.d.ts
+# ── editors ───────────────────────────────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# ── operating system ──────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ── deploy platforms ──────────────────────────────────────────────────────────
+.vercel
+.turbo

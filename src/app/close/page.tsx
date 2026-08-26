@@ -44,13 +44,27 @@ export default async function Close() {
           </thead>
           <tbody className="tabular-nums">
             {tb.rows.map((row) => (
-              <tr key={row.accountCode} className="border-t border-neutral-900">
+              <tr
+                key={row.accountCode}
+                className={`border-t border-neutral-900 ${
+                  row.accountCode === "2100" ? "bg-emerald-950/20" : ""
+                }`}
+              >
                 <td className="py-1.5">
                   <span className="text-neutral-500">{row.accountCode}</span> {row.name}
+                  {row.accountCode === "2100" && (
+                    <span className="ml-2 text-xs text-emerald-500/80">where the loop closes</span>
+                  )}
                 </td>
                 <td className="py-1.5 text-right text-neutral-400">{rupees(row.debitPaise)}</td>
                 <td className="py-1.5 text-right text-neutral-400">{rupees(row.creditPaise)}</td>
-                <td className="py-1.5 text-right">{rupees(row.balancePaise)}</td>
+                <td
+                  className={`py-1.5 text-right ${
+                    row.balancePaise === 0 ? "text-neutral-600" : ""
+                  }`}
+                >
+                  {rupees(row.balancePaise)}
+                </td>
               </tr>
             ))}
             <tr className="border-t border-neutral-700 font-medium">
@@ -71,12 +85,29 @@ export default async function Close() {
               {aging.rows.map((row) => (
                 <tr key={row.bucket} className="border-t border-neutral-900">
                   <td className="py-1.5">{row.bucket} days</td>
+                  <td className="w-24 py-1.5">
+                    {/* Older money is worse money — the bar makes the shape of the
+                        backlog readable without doing arithmetic in your head. */}
+                    <div className="h-1.5 overflow-hidden rounded-full bg-neutral-800">
+                      <div
+                        className="h-full bg-amber-500/60"
+                        style={{
+                          width: `${
+                            aging.totalStrandedPaise === 0
+                              ? 0
+                              : (row.strandedPaise / aging.totalStrandedPaise) * 100
+                          }%`,
+                        }}
+                      />
+                    </div>
+                  </td>
                   <td className="py-1.5 text-right text-neutral-400">{row.count} lines</td>
                   <td className="py-1.5 text-right">{rupees(row.strandedPaise)}</td>
                 </tr>
               ))}
               <tr className="border-t border-neutral-700 font-medium">
                 <td className="py-2">Total</td>
+                <td />
                 <td className="py-2 text-right">{aging.totalCount}</td>
                 <td className="py-2 text-right">{rupees(aging.totalStrandedPaise)}</td>
               </tr>
