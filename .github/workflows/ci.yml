@@ -1,0 +1,53 @@
+name: CI
+
+# The suite is the claim. Structural guards — single write path, the ground-truth
+# wall, no I/O in the domain layer, the partial unique index surviving migrations
+# — are grep and schema tests that only mean something if something runs them on
+# every push rather than when someone remembers.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # postinstall runs `prisma generate`; the client is gitignored and rebuilt.
+      - run: npm ci
+
+      - name: Type-check
+        run: npx tsc --noEmit
+
+      # Every DB-backed test applies the real migrations into a throwaway SQLite
+      # file, so this also proves the migration chain still runs from empty —
+      # which is how a silently dropped index was caught once already (D50).
+      - name: Test
+        run: npx vitest run
+
+      - name: Build
+        run: npx next build
+
+      # No API key on CI, so this is the deterministic pipeline only: generate
+      # the batch from seed 42, run the GR/IR loop, scheduling, the daily and
+      # monthly jobs, and print the report. It fails if the trial balance moves.
+      - name: Regenerate the metrics report
+        run: npm run metrics
+        env:
+          PRISMA_USER_CONSENT_FOR_DANGEROUS_AI_ACTION: continuous integration
+
+      # Same code, three batches it has never seen. Rules only — no API calls.
+      - name: Robustness sweep
+        run: npm run robustness
+        env:
+          PRISMA_USER_CONSENT_FOR_DANGEROUS_AI_ACTION: continuous integration

@@ -8,7 +8,7 @@ The track's own framing is that **verification capacity, not generation speed, i
 
 ```bash
 npm i && npm run metrics          # regenerates every number below from a clean database
-npm run metrics -- --with-ai      # also re-runs AI triage live (~10 min, needs GEMINI_API_KEY)
+npm run metrics -- --with-ai      # also re-runs AI triage + evals live (~16 min, needs GEMINI_API_KEY)
 npm run dev                       # three views: exceptions, close, ask
 ```
 
@@ -31,16 +31,48 @@ Approve-everything tops the clearance column at 100%. It is the worst policy in 
 cleared autonomously        110/200   55.0%
 routed to a human            80
 quarantined, never posted    10       failed their own arithmetic
-exception precision/recall   100% / 100%
+exception precision/recall   100% / 100%   (seed 42; see the seed sweep below)
 ```
 
 **The 90 unresolved exceptions are published in full** in the exception queue and in `npm run metrics` output. A count without the list is the easy half of the question.
 
 ---
 
+## Is this an agent, or a rules engine with a model bolted on?
+
+Worth answering directly, because the architecture invites the question. There is no planning loop here, no iterative tool use, no autonomy over multi-step decisions. Two model call sites, both on rails: one classifies a stranded balance from a bounded evidence bundle, one picks a query name from a twelve-item allowlist.
+
+**That is the design, not a shortfall in it.** The track's own premise is that verification capacity is the bottleneck, and an agent that can be verified is one whose action space you can enumerate. Every capability removed from the model — no database handle, no SQL, no arithmetic, no free-text tool arguments — is a capability the verifier no longer has to check. The system is agentic where it pays and deterministic where it must be.
+
+The claim is only worth making if the cost is on the table:
+
+| | exact type-set match |
+|---|---:|
+| AI, taken on its word | 96.7% |
+| AI, after the verifier | **92.2%** |
+| rules baseline | 85.6% |
+
+`npm run metrics` prints all three. **The verifier costs 4.4 points** — six proposals refused, and *kept* refused. Four failed because matching could not confirm a rate; two cited a figure absent from the evidence. Relaxing either check would raise the headline by removing the reason the headline is worth reporting. A number you would act on and a number you would merely quote are not the same number (D68).
+
+That 4.4 replaces a 6.6 this README carried until it was measured. 6.6 is the AI-vs-rules delta, not the verifier's cost — two different subtractions that happen to look alike, and the kind of error that survives indefinitely in a document nobody regenerates.
+
 ## Where the AI earns its place, measured
 
-Detection is a solved rules problem on this data — 100% precision and recall. Saying otherwise would be dishonest. The measurable gap is *classification*: naming which of ten exception types a stranded balance is.
+**The controller is deterministic. The model is a classifier and a router.** Worth saying plainly, because "AI Finance Controller" implies more than that, and the parts a finance team would actually be betting on — the ledger, the matcher, the verifier, the payment path, the accrual engine — contain no model at all.
+
+Here is the whole of what the model contributes, measured as a delta against the deterministic alternative:
+
+| what the model does | without it | with it | delta |
+|---|---:|---:|---:|
+| classify a stranded balance | 85.6% | **92.2%** | **+6.6pt** |
+| pick the right query for a question | 75.0% | **97.5%** | **+22.5pt** |
+| extract the right parameters | 57.5% | **95.0%** | **+37.5pt** |
+| detect that something is wrong | 100% | 100% | **0** |
+| decide anything, post anything, compute any figure | — | — | **never** |
+
+The bottom two rows are the honest ones. **Detection is a solved rules problem on this data** — 100% precision and recall on seed 42, 96.7–100% across unseen seeds — so the model adds nothing there, and a system that routed detection through it would be slower, dearer and worse. And no model output reaches a journal at any point.
+
+That leaves a narrow contribution, and a real one. The largest gap is parameter extraction, which is exactly where language stops being decoration: a keyword router matches `"aging"`, but it cannot read *"more than 30 days"* and produce `minDays: 31`. The measurable gap in triage is *classification*: naming which of ten exception types a stranded balance is.
 
 | | rules | AI (propose → verify) |
 |---|---:|---:|
@@ -49,7 +81,7 @@ Detection is a solved rules problem on this data — 100% precision and recall. 
 | auto-applied | — | 22.3% |
 | triage cost per invoice | — | **₹0.027** |
 
-The model proposed a correct type on **112 of 112** exceptions. The six it lost were rejected by the *verifier* — four where matching failed so no rate could be confirmed, two citing a figure outside the evidence. Those rejections cost 6.6 points and are deliberately kept: loosening either check would raise the headline by weakening the guarantee that makes it worth reporting.
+The model proposed a correct type on **112 of 112** exceptions. The six it lost were rejected by the *verifier* — four where matching failed so no rate could be confirmed, two citing a figure outside the evidence. Those rejections are deliberately kept; `npm run metrics` prints what they cost, measured rather than remembered (see the agent section above).
 
 **Q&A**, 40 golden questions:
 
@@ -59,9 +91,59 @@ The model proposed a correct type on **112 of 112** exceptions. The six it lost 
 | correct parameters | 57.5% | **95.0%** |
 | answers passing the provenance gate | — | 40/40 |
 
-The parameter gap is the real result. A keyword router matches `"aging"`; it cannot read *"more than 30 days"* and produce `minDays: 31`.
+The last row is the one with teeth. All 40 answers survived the provenance gate — every figure in every sentence traced back to a query result — and any that had not would have been **suppressed outright**, not shown with a caveat.
 
 ---
+
+## Does it survive data it has not seen?
+
+Every headline above is measured on seed 42 — the batch the matcher was developed against. The fair objection is that the discrepancies were planted where the code already knew to look. `npm run robustness` regenerates under other seeds, changes nothing else, and prints the same figures:
+
+| seed | cleared | wrongly cleared | ₹ at risk | needless review | precision | recall |
+|---|---:|---:|---:|---:|---:|---:|
+| **42** (development) | 55.0% | 0 | ₹0 | 0 | 100.0% | 100.0% |
+| 7 | 54.5% | 0 | ₹0 | 1 | 98.9% | 100.0% |
+| 99 | 54.0% | 0 | ₹0 | 2 | 97.8% | 100.0% |
+| 2026 | 54.0% | **1** | **₹462** | 3 | 96.7% | 98.9% |
+
+**What moves is needless review — 0 to 3 invoices out of 200. What does not move is money at risk:** three of the four batches clear nothing they should not, and clearance itself holds inside a point.
+
+The single exception is worth naming precisely rather than hiding or excusing. Seed 2026's one wrongly-cleared invoice is a **375 bps price variance on onions** — against a policy band that accepts **500 bps** on volatile produce, because onion prices move that much in a week. The system cleared it because it is configured to clear it. Ground truth counts any planted variance as a discrepancy regardless of materiality, so the two disagree about what "wrong" means.
+
+**It is still counted against the system in the table above.** Grading yourself against your own definition of the answer is how you produce a number nobody can argue with, which is the opposite of the point (D67).
+
+**And the AI classification advantage does shrink on unseen data:**
+
+| seed | rules | AI | delta |
+|---|---:|---:|---:|
+| 42 (development) | 85.6% | 92.2% | **+6.7pt** |
+| 7 | 86.8% | 90.1% | **+3.3pt** |
+
+Still ahead, and half the margin. If the headline is read as "the model buys you 6.6 points", one unseen batch says 3.3 is the safer expectation. That is the number worth quoting, and it exists only because `--seed` was in the generator the whole time and running it was the obvious thing to do.
+
+## The cash position, measured the same way
+
+The books half is measured to the paise. So is the cash half — against a realised outcome, beside a baseline.
+
+```
+bank balance                     ₹1,28,64,000
+committed outflow, next 30d         ₹9,79,028    23 payables
+disbursable headroom               ₹40,26,715    after a ₹5,00,000 buffer
+```
+
+**Forecast accuracy is backtested**, not asserted. Forecasting from 1 September leaves 23 days of realised settlements and a sample of four — a number, not a result. So the position is reported as at 1 September, and accuracy is measured from 1 July over 90 days, where 58 settlements exist:
+
+| | scheduler | pay-at-credit-term |
+|---|---:|---:|
+| amount error | **0.2%** | 0.2% |
+| scored on | 55 payables | 33% of forecast value |
+
+**The forecaster may read settlements dated on or before the as-of date, and never one after.** History is fair; the future is the answer key. The scorer lives in `/scripts` and reads exactly what the forecaster cannot — the same wall that keeps `GroundTruth` out of the services tree, and a test asserts the source never filters `settledOn` forward.
+
+Two things this table deliberately does *not* claim:
+
+- **The two bases tie on amount by construction** — what is owed does not depend on when it is paid. The residual is five of the six planted overpayments; the sixth sits on a payable the scheduler dated outside the window.
+- **Timing is not scored at all.** The batch draws settlement dates as invoice date plus a uniform 10–45 days, independently of the scheduling decision. An earlier version of this report showed the scheduler beating the baseline by 25% on weekly timing error — the most quotable number in the section, and pure noise. It was removed rather than banked (D62).
 
 ## How it works
 
@@ -95,17 +177,19 @@ Each of these is a test that fails the build, not a convention:
 | only ESTIMATE reverses | reversal written in the same transaction, dated period-end + 1 |
 | a period cannot close on a non-zero trial balance | tested by corrupting the journal directly |
 | one live payment attempt per payable | a partial unique index, plus a test that it survives migrations |
+| a spent daily quota is not retried | the two kinds of 429 are told apart by quota name, tested on both real bodies |
 | exactly one payment after a crash | chaos test at all five state transitions, counted at the provider |
 
-**343 tests**, including property tests (money never loses a rupee across splits), a chaos suite, and structural guards.
+**361 tests**, including property tests (money never loses a rupee across splits), a chaos suite, and structural guards.
 
 ---
 
 ## Deliberate simplifications — stated, not hidden
 
+- **There is no authentication, and this runs single-tenant on localhost.** Naming it rather than implying otherwise: there is no login, no session, no tenant boundary, and no per-user authorisation anywhere. Every view is read-only against one company's books, and the one endpoint that writes nothing but *spends money* — `/api/ask`, which reaches a paid model on each call — is rate-limited to 10 requests per minute per caller with a 500-character cap, so a stuck loop cannot burn the day's quota. That limit is in-process and per-instance: it is a **cost guard, not a security control**, and the forwarded IP it keys on is spoofable. Exposing this to a network needs real auth, an entity dimension on every account, and the limit moved to Redis or the edge.
 - **No real payout was made.** The payout provider is simulated. It is modelled as an idempotent sink — the property real providers guarantee and the one the client design rests on — so a client that pays twice cannot pass the chaos test. Real Razorpay adds auth, webhooks and settlement timing.
 - **The batch is synthetic**, with planted and labelled discrepancies. That is what makes the clearance rate measurable at all. The governing rule is *no unlabelled deviation*: every difference between order, receipt and invoice is either recorded in ground truth or does not exist. The batch is consequently cleaner than reality.
-- **Detection at 100% is a property of clean synthetic data**, not a claim about production.
+- **Detection at 100% is a property of the development seed**, not a claim about production. Across three unseen seeds the cost is 1–3 needless reviews per 200 invoices, and one clearance that ground truth calls a miss and the tolerance policy calls correct. `npm run robustness` regenerates the range.
 - **The 40 golden questions are self-authored.** The baseline comparison carries the weight, not the absolute number.
 - **SQLite, not Postgres.** Concurrency guards are designed for both; three call sites would need advisory locks under real load.
 - **Single hurdle rate**; real treasury uses a term structure.
@@ -130,8 +214,9 @@ Every non-obvious choice, and every bug found by measuring rather than by readin
 ```bash
 npm i
 npm run metrics                   # ~30s, deterministic pipeline, no API calls
-npm run metrics -- --with-ai      # adds a live triage pass, ~9 min
-npm test                          # 343 tests
+npm run metrics -- --with-ai      # adds live triage + evals, ~16 min
+npm run robustness                # same code on three unseen seeds, no API calls
+npm test                          # 361 tests
 ```
 
 Measured on a full `--with-ai` run:
@@ -145,9 +230,12 @@ Measured on a full `--with-ai` run:
 | monthly close | 1.8s |
 | **deterministic pipeline** | **~30s** |
 | AI triage, 112 exceptions | 514s |
-| **total** | **545s** |
+| Q&A evals, 40 questions | 401s |
+| **total** | **940s** |
 
-**Cost is reported per stage, not blended.** Triage is ₹0.0273 per invoice across 200 invoices; Q&A is ₹0.0513 per question across 40. Adding them and dividing would give a number that answers neither question.
+**Cost is reported per stage, not blended.** Triage is ₹0.0273 per invoice across 200 invoices; Q&A is ₹0.0514 per question across 40. Adding them and dividing would give a number that answers neither question.
+
+Both are **measured, not remembered**. Each run writes its own token counts, and the report converts them at the published rate — so a stage that has not run shows `not measured` rather than a price, and the call count sits beside the cost. These two figures were constants until Phase 11, which meant a run that triaged 35 of 112 exceptions still printed a price labelled "112 exceptions" (D65).
 
 The 514s for triage is **rate limiting, not compute** — the free tier allows 15 requests/minute, and the model itself answers in about a second. A paid key runs the same 112 exceptions in under two minutes.
 

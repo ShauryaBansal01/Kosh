@@ -70,6 +70,17 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const RETRYABLE = new Set([429, 500, 502, 503, 504]);
 
 /**
+ * Distinct from a generic failure so callers can tell "try again later" from
+ * "this request was wrong". The UI says which, instead of spinning.
+ */
+export class QuotaExhausted extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "QuotaExhausted";
+  }
+}
+
+/**
  * Requests are paced rather than fired in a burst.
  *
  * The free tier allows 15 requests per minute per model (quotaId
@@ -86,6 +97,43 @@ async function takeSlot(): Promise<void> {
   const slot = Math.max(now, nextSlot);
   nextSlot = slot + MIN_REQUEST_INTERVAL_MS;
   if (slot > now) await sleep(slot - now);
+}
+
+/**
+ * A 429 means two entirely different things, and retrying the second is useless.
+ *
+ *   per-minute  — 15 requests/minute. Clears in seconds. Retrying is correct.
+ *   per-day     — 500 requests/day. Clears at midnight Pacific. Retrying is not.
+ *
+ * Both arrive as RESOURCE_EXHAUSTED with a RetryInfo of a few seconds, so
+ * obeying RetryInfo blindly means six attempts against a wall that will not move
+ * for hours. That is what turned a 514-second triage pass into 5,325 seconds and
+ * what makes the chat view hang for a minute before admitting failure.
+ *
+ * Google names the quota in the violation: `...PerDay...` or a metric ending
+ * `_per_day`. Detected by name rather than by the limit value, because 500 is a
+ * tier detail and the shape of the name is the contract (DECISIONS D70).
+ */
+export function isDailyQuotaExhausted(body: string): boolean {
+  try {
+    const parsed = JSON.parse(body) as {
+      error?: {
+        message?: string;
+        details?: { violations?: { quotaId?: string; quotaMetric?: string }[] }[];
+      };
+    };
+
+    const violations = (parsed.error?.details ?? []).flatMap((d) => d.violations ?? []);
+    if (violations.some((v) => /per_?day/i.test(`${v.quotaId ?? ""} ${v.quotaMetric ?? ""}`))) {
+      return true;
+    }
+
+    // Free-tier daily exhaustion sometimes arrives with the quota named only in
+    // the prose, e.g. "generate_content_free_tier_requests, limit: 500".
+    return /free_tier_requests/i.test(parsed.error?.message ?? "");
+  } catch {
+    return false;
+  }
 }
 
 /** The API says how long to wait; obey it instead of guessing. */
@@ -182,6 +230,15 @@ export async function generateJson(
     }
 
     lastError = `HTTP ${response.status}: ${raw.slice(0, 200)}`;
+
+    // Fail fast on the quota that will not clear today. Retrying it costs ~50
+    // seconds per call and cannot succeed.
+    if (response.status === 429 && isDailyQuotaExhausted(raw)) {
+      throw new QuotaExhausted(
+        `gemini: daily quota exhausted for ${model} — resets at midnight Pacific. ` +
+          `Not retried: this limit cannot clear within the run.`,
+      );
+    }
 
     if (!RETRYABLE.has(response.status) || attempt === maxAttempts) {
       throw new Error(`gemini: ${lastError}`);

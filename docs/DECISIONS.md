@@ -424,3 +424,186 @@ answers neither question. The README carries both, labelled with what each cover
 The free tier allows 15 requests per minute; the model answers in about a second.
 Reporting 514s as throughput without that context would misrepresent the system's
 speed by an order of magnitude, so the README says which of the two it is.
+
+**D61 — The books are opened with a cash balance, because a cash position needs one**
+Until Phase 11 nothing ever posted an opening balance, so account 1000 started at
+zero and every payment drove it negative. The books balanced perfectly and the
+cash position was meaningless: `getDisbursableCapacity` — the tool the Ask view
+answers "how much can we safely spend?" with — returned minus ₹1.09 crore.
+`JournalSource.OPENING_BALANCE` had been in the schema since Phase 0 and had
+never been posted; this is what it was for. ₹1.5 crore, Dr Bank / Cr Equity,
+classed EVENT because an opening balance is a fact carried forward, not an
+estimate. Written first as `15_00_00_000` — which reads aloud as ₹1.5 crore and
+is a tenth of it. Caught only because the bank stayed negative afterwards.
+
+**D62 — Forecast timing is not scored, because this batch cannot score it**
+The generator draws `settledOn` as invoice date plus a uniform 10–45 days,
+independently of the scheduling decision; measured against `scheduledPayDate` the
+spread is mean −5.2 days, sd 21.3. Any week-accuracy figure would therefore be
+measuring the generator's random number source, and any margin over the baseline
+would be luck. The first version of this report showed the scheduler beating the
+baseline on weekly timing error by 25% — a win that was pure noise, and would
+have been the most quotable number in the section. Amount is scoreable on this
+data; timing is not, and the report says so rather than banking the margin.
+
+**D63 — A forecast is scored on the population that has an outcome, and says so**
+Only 60 of 200 payables are ever settled, so scoring the whole forecast against
+the settled total charges the forecaster for outcomes the batch never produced —
+it read as 65.4% error when most of that was absence, not inaccuracy. The scorer
+restricts both sides to payables that settled, and reports coverage (33% of
+forecast value) beside the error so the restriction is visible rather than
+flattering. The residual, ₹6,316, is five of the six planted overpayments; the
+sixth sits on a payable the scheduler dated outside the window. Reconciling that
+₹456 gap is what proved the measurement was doing what it claimed.
+
+**D64 — The backtest origin is 1 July, not the as-of date**
+Forecasting from 1 September leaves 23 days of realised settlements and a sample
+of four, which is a number rather than a result. The position is reported as at
+1 September because that is when the question is asked; accuracy is backtested
+from 1 July over 90 days, where 58 settlements exist. Two origins, because
+"where is cash now" and "is the forecast any good" are different questions and
+only the second needs outcomes ahead of it.
+
+**D65 — Cost is measured by the run that spent it, never pasted into the report**
+The two AI cost figures were constants in the metrics harness: `triageUsd = 0.0621`,
+`evalsUsd = 0.0233`. They printed unconditionally, so a run where 35 of 112
+exceptions were triaged still reported a price labelled "112 exceptions", and a
+run that asked no questions still quoted a Q&A cost. The README's own claim that
+`npm run metrics` "regenerates every number below" had exactly two exceptions,
+and they were the two nobody would check.
+
+Token counts now live in `ModelUsage`, written by the run that spent them and
+keyed on stage so a re-run replaces rather than accumulates. The report converts
+to rupees using the published rate in `adapters/gemini`. Three consequences, all
+deliberate: a stage that has not run has no row and no price is quoted for it;
+`calls` records how many requests actually reached the model, so a quota-starved
+run cannot be priced as a complete one; and `db:reset` clears it, because after
+a reset no AI has run and there is nothing to claim.
+
+The alternative was a JSON artifact outside the database. Rejected: it would
+survive `db:reset` and let the report quote a cost for work that no longer had
+any results to show for it.
+
+**D66 — Eval accuracy is persisted, because the report could not regenerate it either**
+Fixing the hardcoded cost constants (D65) surfaced the same defect one layer up.
+`npm run metrics -- --with-ai` runs evals as a child process with piped stdio, so
+its accuracy went to a stream nobody read. The README quoted 97.5% tool selection
+and 95.0% correct parameters, and the report that claims to regenerate every
+number in the README regenerated neither.
+
+Results now go to `EvalRun`, one row per router. The keyword baseline is written
+*before* the `--router keyword` early return, so a run that spends no API calls
+still leaves the baseline on record — a model score with nothing to read it
+against is the one thing P6 does not allow. `answered` and `suppressed` are
+nullable and null for the baseline, which routes but never narrates and therefore
+has nothing to pass or fail the provenance gate. Recording zero there would read
+as "suppressed everything" rather than "was never asked to".
+
+**D67 — The system is measured on seeds it has never seen**
+Every headline in this project is measured on seed 42, and seed 42 is the batch
+the matcher was developed against. "You planted discrepancies your own code knew
+where to find" is the fair objection, and it cannot be answered by argument.
+`npm run robustness` regenerates under other seeds, changes nothing else, and
+prints the same figures side by side.
+
+    seed   cleared  wrongly cleared  ₹ at risk  needless  precision  recall
+    42*      55.0%                0         ₹0         0     100.0%  100.0%
+    7        54.5%                0         ₹0         1      98.9%  100.0%
+    99       54.0%                0         ₹0         2      97.8%  100.0%
+    2026     54.0%                1       ₹462         3      96.7%   98.9%
+
+What moves is needless review: 0 to 3 invoices in 200. What does not move is
+money at risk — three of four batches clear nothing they should not.
+
+The first write-up of this called the precision drop "what mild overfit looks
+like". That was wrong, and it was wrong because the sweep printed precision
+without printing the false-strand count that explains it. Adding the column
+showed the drop is entirely needless review, not money escaping. Seed 2026's one
+false clear is a 375 bps price variance on onions against a 500 bps band for
+volatile produce: the system cleared it because it is configured to, and ground
+truth calls any planted variance a discrepancy regardless of materiality. A
+disagreement about what "wrong" means, not a matcher failure.
+
+It is still counted against the system in the table, because grading yourself on
+your own definition of the answer produces a number nobody can argue with.
+
+The AI's classification margin does shrink on unseen data: +6.7pt on seed 42,
++3.3pt on seed 7. Still ahead, half the margin, and 3.3 is the safer expectation
+to quote.
+
+The sweep restores seed 42 in a `finally`, because the first run died partway
+through on a transient 429 and left the database generated but half-built — no
+schedule, no accruals — which every later command would have read as the real
+state of the project.
+
+**D68 — What the verifier costs is printed, not asserted**
+"Is this really an agent?" is a fair question about this architecture: two model
+call sites, both constrained, no planning loop, no iterative tool use. The answer
+is that constraining the model is the point — the track's premise is that
+verification capacity is the bottleneck, and an action space you can enumerate is
+one you can verify. But that is a principle, and a principle with no number
+attached is indistinguishable from an excuse.
+
+So the report now prints the AI score with the verifier switched off beside the
+score with it on. The difference is what the guarantee costs: six proposals
+refused, and kept refused — four where matching could not confirm a rate, two
+citing a figure absent from the evidence. Relaxing either check raises the
+headline by removing the reason the headline is worth quoting.
+
+Implemented as a third scoring pass in readback.ts rather than a remembered
+figure, so it moves when the model or the checks move.
+
+Measuring it immediately caught an error. The README had claimed "those rejections
+cost 6.6 points" for weeks. The measured cost is 4.4: unverified scores 96.7%
+(87/90) against 92.2% (83/90) verified. 6.6 is the AI-vs-rules delta — 92.2 less
+85.6 — which had been conflated with the verifier's cost. Two different
+subtractions that look alike, wrong in the direction that flattered the argument,
+and undetectable in a document nothing regenerates. That is D65 wearing different
+clothes, and it is why the figure is now computed on every run.
+
+**D69 — The model's contribution is stated as a delta, including where it is zero**
+"AI Finance Controller" promises more than this system delivers, and the parts a
+finance team would be betting on — ledger, matcher, verifier, payment path,
+accrual engine — contain no model at all. Left implicit, that reads as a hole a
+reviewer found. Stated first, it reads as scope.
+
+The README now carries the whole contribution as a table of deltas against the
+deterministic alternative: classification +6.6pt, tool selection +22.5pt,
+parameter extraction +37.5pt, detection +0, decisions never. The two rows worth
+more than the other three are the last two. Detection is a solved rules problem
+here, so routing it through a model would be slower, dearer and worse; and no
+model output reaches a journal at any point.
+
+Parameter extraction is the largest gap and the clearest argument for using a
+model at all: a keyword router matches "aging" but cannot read "more than 30
+days" and produce minDays: 31. A narrow contribution, honestly bounded, beats a
+broad one nobody can check.
+
+**D70 — A 429 means two things, and only one of them is worth retrying**
+Per-minute throttling (15/min) clears in seconds; daily exhaustion (500/day)
+clears at midnight Pacific. Both arrive as HTTP 429 RESOURCE_EXHAUSTED carrying a
+RetryInfo of a few seconds, so obeying RetryInfo blindly means six attempts
+against a wall that will not move for hours. That is what turned a 514-second
+triage pass into 5,325 seconds, and what made the chat view hang for a minute
+before admitting failure.
+
+The two are separated by the quota's name — `...PerDay...` or a metric ending
+`_per_day` — not by the limit value, because 500 is a tier detail that changes on
+a paid key while the name is the contract. Daily exhaustion now throws
+`QuotaExhausted` immediately and the API returns 503 with an explanation rather
+than a 500 that reads as "the system is broken" when the books are fine.
+
+Tested against both real response bodies, kept verbatim, because the whole risk
+is that the two look identical at a glance.
+
+**D71 — The endpoint that spends money is rate-limited; the rest is stated as open**
+`/api/ask` reaches a paid model on every call, so an unbounded endpoint is a
+cost-amplification hole rather than merely a load problem — a loop against it
+burns the day's quota in minutes and takes the demo with it. Ten requests per
+minute per caller, 500 characters per question, both refused before any work.
+
+What it is not: security. The limit is in-process, dies with the instance, would
+not hold across replicas, and keys on a forwarded IP that anyone can set. There
+is no authentication anywhere in this project and no tenant boundary. The README
+says so in the simplifications section instead of leaving a reviewer to find it,
+because an unstated gap reads as an oversight and a stated one reads as scope.
