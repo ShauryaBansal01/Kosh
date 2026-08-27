@@ -278,6 +278,47 @@ model JobRun {
   @@index([job, asOf])
 }
 
+/// Q&A routing accuracy, written by the eval run that measured it.
+///
+/// Same reason as ModelUsage: the README quoted 97.5% tool selection and 95.0%
+/// correct parameters, and `npm run metrics` could not regenerate either — evals
+/// ran as a child process and its accuracy went to a swallowed stdout. One row
+/// per router, so the model and its keyword baseline are never reported apart
+/// (DECISIONS D66).
+model EvalRun {
+  id             String   @id @default(cuid())
+  router         String   @unique
+  questions      Int
+  toolCorrect    Int
+  paramsCorrect  Int
+  /// Null for the keyword baseline: it routes but never narrates, so it has no
+  /// answer to pass or fail the provenance gate.
+  answered       Int?
+  suppressed     Int?
+  measuredAt     DateTime @default(now())
+}
+
+/// What an AI stage actually spent, measured at the call site.
+///
+/// Cost used to be two constants pasted into the metrics harness, so the report
+/// printed a price for 112 exceptions on a run where 35 had been triaged. Token
+/// counts live here instead, written by the run that spent them, and the report
+/// computes rupees from the published rate. Reset with the database: after a
+/// reset no AI has run, so there is no cost to claim (DECISIONS D65).
+model ModelUsage {
+  id             String   @id @default(cuid())
+  stage          String   @unique
+  model          String
+  calls          Int
+  promptTokens   Int
+  outputTokens   Int
+  thinkingTokens Int
+  /// Invoices for triage, questions for evals — the denominator of the unit cost.
+  unitCount      Int
+  unitLabel      String
+  measuredAt     DateTime @default(now())
+}
+
 // ─────────────────────────── ledger ───────────────────────────
 
 model Period {

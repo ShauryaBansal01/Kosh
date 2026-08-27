@@ -13,6 +13,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { db } from "../src/db";
 import { costUsd, GEMINI_MODEL, type GeminiUsage } from "../src/adapters/gemini";
+import { recordEvalRun, recordModelUsage } from "./usage";
 import { ask, createGeminiNarrator, createGeminiRouter, type Router } from "../src/ai/qa-agent";
 import { keywordRouter } from "./keyword-router";
 
@@ -89,6 +90,16 @@ async function main(): Promise<void> {
   console.log(`  Keyword baseline (no model)`);
   console.log(`    tool selection        ${baseline.correct}/${golden.length}  (${pct(baseline.correct, golden.length)})`);
   console.log(`    with correct params   ${baseline.paramsCorrect}/${golden.length}  (${pct(baseline.paramsCorrect, golden.length)})`);
+
+  // Written before the early return, so `--router keyword` still leaves the
+  // baseline on record. A model score with nothing to read it against is the
+  // one thing P6 does not allow.
+  await recordEvalRun(db, {
+    router: "keyword",
+    questions: golden.length,
+    toolCorrect: baseline.correct,
+    paramsCorrect: baseline.paramsCorrect,
+  });
 
   if (which === "keyword") {
     console.log(`\n  Baseline misroutes (${baseline.wrong.length})`);
@@ -167,6 +178,24 @@ async function main(): Promise<void> {
     { promptTokens: 0, outputTokens: 0, thinkingTokens: 0 },
   );
   const usd = costUsd(totals, GEMINI_MODEL);
+
+  await recordEvalRun(db, {
+    router: GEMINI_MODEL,
+    questions: golden.length,
+    toolCorrect: correct,
+    paramsCorrect,
+    answered,
+    suppressed,
+  });
+
+  await recordModelUsage(db, {
+    stage: "qa-evals",
+    model: GEMINI_MODEL,
+    calls: usage.length,
+    usage: totals,
+    unitCount: golden.length,
+    unitLabel: "question",
+  });
 
   console.log(`\n  Throughput and cost`);
   console.log(`    wall clock            ${((Date.now() - started) / 1000).toFixed(1)}s`);

@@ -40,6 +40,7 @@ export const GRIR_CLEARING = "2100";
 export const ACCOUNTS_PAYABLE = "2000";
 export const VENDOR_ADVANCES = "1300";
 export const BANK = "1000";
+export const EQUITY = "3000";
 export const INVENTORY = "1100";
 export const ACCRUED_EXPENSES = "2200";
 export const TAX_PAYABLE = "2300";

@@ -9,6 +9,7 @@ import "dotenv/config";
 import { db } from "../src/db";
 import { createGeminiAgent } from "../src/ai/triage-agent";
 import { costUsd, GEMINI_MODEL, type GeminiUsage } from "../src/adapters/gemini";
+import { recordModelUsage } from "./usage";
 import { DEFAULT_APPLY_POLICY } from "../src/services/triage/applier";
 import { buildJobs, runTriage } from "../src/services/triage/run";
 import { DEFAULT_POLICY } from "../src/services/grir/policy";
@@ -139,8 +140,21 @@ async function main(): Promise<void> {
   const usd = costUsd(usage, model);
   const invoices = batch.invoices.length;
 
+  // Calls that actually reached the model. A quota-exhausted run leaves outcomes
+  // with no usage, and counting those would price work that never happened.
+  const calls = run.outcomes.filter((o) => o.usage !== undefined).length;
+  await recordModelUsage(db, {
+    stage: "triage",
+    model,
+    calls,
+    usage,
+    unitCount: invoices,
+    unitLabel: "invoice",
+  });
+
   console.log(`\n  Throughput and cost`);
   console.log(`    wall clock            ${(run.wallClockMs / 1000).toFixed(1)}s for ${jobs.length} exceptions`);
+  console.log(`    model calls           ${calls} of ${jobs.length} exceptions reached the model`);
   console.log(
     `    tokens                ${usage.promptTokens} in, ${usage.outputTokens} out, ${usage.thinkingTokens} thinking`,
   );

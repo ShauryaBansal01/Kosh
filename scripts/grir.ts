@@ -16,8 +16,11 @@ import {
 import { evaluateBatch, loadBatch, persistEvaluation, postBatchEvents } from "../src/services/grir/run";
 import { scoreEvaluation, type PlantedLabel } from "./score";
 import { trialBalance } from "../src/ledger/trialBalance";
+import { openBooks } from "../src/services/cash/opening";
 
 const AS_OF = new Date("2026-09-01T00:00:00.000Z");
+/** Before the earliest order in the batch, so cash exists from the first day. */
+const OPENING_DATE = new Date("2026-06-01T00:00:00.000Z");
 
 const rupees = (paise: number) =>
   `₹${(paise / 100).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
@@ -47,6 +50,9 @@ async function main(): Promise<void> {
   const started = Date.now();
 
   const batch = await loadBatch(db);
+  // Cash on hand before the batch opens. Without it the bank runs negative from
+  // the first payment and every cash figure downstream is meaningless.
+  await openBooks(db, OPENING_DATE);
   const quarantined = await postBatchEvents(db, batch);
   const postedIn = Date.now() - started;
 

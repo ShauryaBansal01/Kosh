@@ -18,7 +18,8 @@
     "evals": "tsx scripts/evals.ts",
     "run:grir": "tsx scripts/grir.ts",
     "run:triage": "tsx scripts/triage.ts",
-    "run:schedule": "tsx scripts/schedule.ts"
+    "run:schedule": "tsx scripts/schedule.ts",
+    "robustness": "tsx scripts/robustness.ts"
   },
   "dependencies": {
     "@prisma/adapter-better-sqlite3": "^7.9.1",

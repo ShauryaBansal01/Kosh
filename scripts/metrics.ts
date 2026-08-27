@@ -15,13 +15,17 @@ import "dotenv/config";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { db } from "../src/db";
+import { costUsd } from "../src/adapters/gemini";
 import { trialBalance } from "../src/ledger/trialBalance";
 import { grIrAging } from "../src/services/grir/aging";
 import { DEFAULT_POLICY, EXACT_ONLY_POLICY, APPROVE_ALL_POLICY, LOOSE_POLICY } from "../src/services/grir/policy";
 import { evaluateBatch, loadBatch } from "../src/services/grir/run";
+import { forecastOutflow } from "../src/services/cash/forecast";
 import { deductionAtRisk } from "../src/services/scheduling/decide";
+import { getDisbursableCapacity, OPERATING_BUFFER_PAISE } from "../src/ai/catalogue/cash";
 import { scoreEvaluation, type PlantedLabel } from "./score";
-import type { ExceptionType } from "../src/generated/prisma/enums";
+import { scoreForecast } from "./score-cash";
+import { scoreFromRegister } from "./readback";
 
 const REPO = join(import.meta.dirname, "..");
 const AS_OF = new Date("2026-09-01T00:00:00.000Z");
@@ -62,18 +66,6 @@ async function plantedLabels(): Promise<PlantedLabel[]> {
   });
 }
 
-async function plantedTypes(): Promise<Map<string, ExceptionType[]>> {
-  const rows = await db.groundTruth.findMany();
-  return new Map(
-    rows.map((record) => {
-      const parsed = JSON.parse(record.plantedDiscrepancies) as {
-        discrepancies: { type: ExceptionType }[];
-      };
-      return [record.invoiceId, [...new Set(parsed.discrepancies.map((d) => d.type))]];
-    }),
-  );
-}
-
 async function main(): Promise<void> {
   const withAi = process.argv.includes("--with-ai");
   const startedAt = Date.now();
@@ -86,7 +78,12 @@ async function main(): Promise<void> {
   timings["run:schedule"] = run("run:schedule");
   timings["run:daily"] = run("run:daily");
   timings["run:monthly"] = run("run:monthly");
-  if (withAi) timings["run:triage"] = run("run:triage");
+  if (withAi) {
+    timings["run:triage"] = run("run:triage");
+    // Evals too, or the Q&A cost per question is a figure this report quotes and
+    // cannot regenerate — the same defect the hardcoded constants were (D65).
+    timings["evals"] = run("evals");
+  }
 
   const batch = await loadBatch(db);
   const labels = await plantedLabels();
@@ -149,65 +146,38 @@ async function main(): Promise<void> {
   console.log("  AI TRIAGE — against the rule engine on identical data");
   console.log("═".repeat(74));
 
-  const planted = await plantedTypes();
-  const annotated = exceptions.filter((e) => e.aiProposedType !== null);
+  // One implementation of this figure, shared with `npm run robustness`. Two
+  // would eventually disagree, and D58 is what that looks like.
+  const readback = await scoreFromRegister(db);
 
-  // A line-level exception knows its PO, not its invoice. Scoring needs the
-  // invoice, because that is what ground truth is keyed on — resolving it via
-  // poLine.poId silently dropped every line-level row from the comparison.
-  const invoiceByPo = new Map(
-    batch.invoices.filter((i) => i.poId !== null).map((i) => [i.poId as string, i.id]),
-  );
-  const invoiceOf = (e: (typeof exceptions)[number]): string | null =>
-    e.invoiceId ?? invoiceByPo.get(e.residual?.poLine.poId ?? "") ?? null;
-
-  if (annotated.length === 0) {
+  if (readback.annotated === 0) {
     console.log("  No triage run recorded. `npm run metrics -- --with-ai` to regenerate.");
   } else {
-    const scoreSet = (pick: (e: (typeof exceptions)[number]) => string | null) => {
-      const perInvoice = new Map<string, { proposed: Set<string>; truth: Set<string> }>();
-      for (const exception of exceptions) {
-        const key = invoiceOf(exception);
-        if (key === null || !planted.has(key)) continue;
-        const entry = perInvoice.get(key) ?? {
-          proposed: new Set<string>(),
-          truth: new Set(planted.get(key) ?? []),
-        };
-        const value = pick(exception);
-        if (value !== null) entry.proposed.add(value);
-        perInvoice.set(key, entry);
-      }
-      let exact = 0;
-      for (const entry of perInvoice.values()) {
-        if (
-          entry.truth.size === entry.proposed.size &&
-          [...entry.truth].every((t) => entry.proposed.has(t))
-        ) {
-          exact++;
-        }
-      }
-      return { exact, total: perInvoice.size };
-    };
+    console.log(row("rules — exact type-set match", `${readback.rules.exact}/${readback.rules.total}`, pct(readback.rules.exact, readback.rules.total)));
+    console.log(row("AI — exact type-set match", `${readback.ai.exact}/${readback.ai.total}`, pct(readback.ai.exact, readback.ai.total)));
+    console.log(row("auto-applied", `${readback.autoApplied}/${readback.annotated}`, pct(readback.autoApplied, readback.annotated)));
+    console.log(row("verifier rejected", String(readback.rejected)));
 
-    const ai = scoreSet((e) => (e.verifierResult === "PASS" ? e.aiProposedType : null));
-    const rules = scoreSet((e) => e.type);
-    const autoApplied = exceptions.filter((e) => e.resolution === "AUTO").length;
-    const rejected = exceptions.filter((e) => e.verifierResult === "REJECT").length;
-
-    console.log(row("rules — exact type-set match", `${rules.exact}/${rules.total}`, pct(rules.exact, rules.total)));
-    console.log(row("AI — exact type-set match", `${ai.exact}/${ai.total}`, pct(ai.exact, ai.total)));
-    console.log(row("auto-applied", `${autoApplied}/${annotated.length}`, pct(autoApplied, annotated.length)));
-    console.log(row("verifier rejected", String(rejected)));
-
-    const confident = annotated.filter((e) => (e.aiConfidenceBps ?? 0) >= 9_500);
-    const confidentRight = confident.filter((e) =>
-      (planted.get(invoiceOf(e) ?? "") ?? []).includes(e.aiProposedType!),
+    // What the constraint costs, stated as a number rather than a principle.
+    // Taking the model at its word scores higher; the difference is the price of
+    // the guarantee, and it is paid deliberately (D68).
+    const unverified = readback.aiUnverified;
+    const verifiedRate = readback.ai.exact / readback.ai.total;
+    const unverifiedRate = unverified.exact / unverified.total;
+    console.log("");
+    console.log(row("AI unverified — taken on its word", `${unverified.exact}/${unverified.total}`, pct(unverified.exact, unverified.total)));
+    console.log(
+      row(
+        "what the verifier costs",
+        `${((unverifiedRate - verifiedRate) * 100).toFixed(1)}pt`,
+        `${readback.rejected} proposals refused, kept on purpose`,
+      ),
     );
     console.log(
       row(
         "confidence ≥0.95 bucket accuracy",
-        pct(confidentRight.length, confident.length),
-        `n=${confident.length}`,
+        pct(readback.confidentCorrect, readback.confidentCount),
+        `n=${readback.confidentCount}`,
       ),
     );
   }
@@ -243,6 +213,81 @@ async function main(): Promise<void> {
   console.log(row("advances applied", String(applications.length), rupees(applications.reduce((s, a) => s + a.amountPaise, 0))));
 
   console.log("\n" + "═".repeat(74));
+  console.log("  Q&A ROUTING — the model against a keyword router on the same questions");
+  console.log("═".repeat(74));
+
+  const evalRuns = await db.evalRun.findMany({ orderBy: { router: "asc" } });
+  if (evalRuns.length === 0) {
+    console.log("  No eval run recorded. `npm run metrics -- --with-ai` to regenerate.");
+  } else {
+    console.log(`  ${"router".padEnd(26)}${"tool selection".padStart(16)}${"correct params".padStart(16)}${"answered".padStart(12)}`);
+    for (const evalRun of evalRuns) {
+      const answered =
+        evalRun.answered === null ? "—" : `${evalRun.answered}/${evalRun.questions}`;
+      console.log(
+        `  ${evalRun.router.padEnd(26)}` +
+          `${pct(evalRun.toolCorrect, evalRun.questions).padStart(16)}` +
+          `${pct(evalRun.paramsCorrect, evalRun.questions).padStart(16)}` +
+          `${answered.padStart(12)}`,
+      );
+    }
+    console.log("");
+    console.log("  The parameter column is the result. A keyword router matches \"aging\"; it");
+    console.log("  cannot read \"more than 30 days\" and produce minDays: 31. \"answered\" is what");
+    console.log("  survived the provenance gate — the baseline never narrates, so it has none.");
+  }
+
+  console.log("\n" + "═".repeat(74));
+  console.log("  CASH POSITION — forecast against what actually left the bank");
+  console.log("═".repeat(74));
+
+  // Two questions, and they need different origins. "Where is cash now" is asked
+  // at the as-of date. "Is the forecast any good" can only be asked from a date
+  // with realised outcomes ahead of it — forecasting from 1 Sept leaves 23 days
+  // of settlements and a sample of four, which would be a number, not a result.
+  const horizonDays = 30;
+  const position = await forecastOutflow(db, {
+    asOf: AS_OF,
+    horizonDays,
+    basis: "SCHEDULED",
+  });
+  const capacity = await getDisbursableCapacity(db, { days: horizonDays });
+  const headroomPaise = (capacity.data as { headroomPaise: number }).headroomPaise;
+
+  console.log(row("bank balance", rupees(tb.rows.find((r) => r.accountCode === "1000")?.balancePaise ?? 0)));
+  console.log(row(`committed outflow, next ${horizonDays}d`, rupees(position.outflowPaise), `${position.payableCount} payables scheduled`));
+  // The same function the Ask view answers "how much can we safely spend" with.
+  // One definition of headroom, not one for the report and another for the chat.
+  console.log(row("disbursable headroom", rupees(headroomPaise), `after a ${rupees(OPERATING_BUFFER_PAISE)} buffer`));
+
+  const backtestFrom = new Date("2026-07-01T00:00:00.000Z");
+  const backtestDays = 90;
+  const [scheduled, creditTerm] = await Promise.all([
+    forecastOutflow(db, { asOf: backtestFrom, horizonDays: backtestDays, basis: "SCHEDULED" }),
+    forecastOutflow(db, { asOf: backtestFrom, horizonDays: backtestDays, basis: "CREDIT_TERM" }),
+  ]);
+  const [scheduledScore, creditTermScore] = await Promise.all([
+    scoreForecast(db, scheduled),
+    scoreForecast(db, creditTerm),
+  ]);
+
+  console.log("");
+  console.log(`  backtest — forecast from ${backtestFrom.toISOString().slice(0, 10)}, ${backtestDays} days, scored on what settled`);
+  console.log(row("cash that actually left", rupees(scheduledScore.actualPaise), `${scheduledScore.settlementCount} settlements`));
+  // Only the settled subset can be graded. Scoring the whole forecast against it
+  // would charge the forecaster for outcomes this batch never produced.
+  console.log(row("payables with a realised outcome", String(scheduledScore.matched.payableCount), `${scheduledScore.coveragePct.toFixed(0)}% of forecast value`));
+  console.log(row("amount error — scheduler", `${scheduledScore.matched.absErrorPct.toFixed(1)}%`, rupees(Math.abs(scheduledScore.matched.errorPaise))));
+  console.log(row("amount error — credit term", `${creditTermScore.matched.absErrorPct.toFixed(1)}%`, `${rupees(Math.abs(creditTermScore.matched.errorPaise))} — baseline`));
+  console.log("");
+  console.log("  The two bases tie on amount by construction — what is owed does not depend on");
+  console.log("  when it is paid. The residual is five of the six planted overpayments; the");
+  console.log("  sixth sits on a payable the scheduler dated outside this window, so it has no");
+  console.log("  forecast to be scored against. Timing is deliberately not scored: this batch");
+  console.log("  draws settlement dates independently of the scheduling decision, so week");
+  console.log("  accuracy would measure the generator's RNG, not the scheduler (D62).");
+
+  console.log("\n" + "═".repeat(74));
   console.log("  THROUGHPUT");
   console.log("═".repeat(74));
 
@@ -252,14 +297,32 @@ async function main(): Promise<void> {
   }
   console.log(row("total wall clock", `${(wallClock / 1000).toFixed(1)}s`, `${(wallClock / invoiceCount).toFixed(0)}ms per invoice`));
 
-  if (annotated.length > 0) {
-    // Two separate spends, reported separately. Adding them and dividing by the
-    // invoice count would give one number that answers neither "what does it
-    // cost to reconcile an invoice" nor "what does it cost to ask a question".
-    const triageUsd = 0.0621;
-    const evalsUsd = 0.0233;
-    console.log(row("triage — 112 exceptions", `$${triageUsd.toFixed(4)}`, `₹${((triageUsd * USD_TO_INR) / invoiceCount).toFixed(4)} per invoice`));
-    console.log(row("Q&A evals — 40 questions", `$${evalsUsd.toFixed(4)}`, `₹${((evalsUsd * USD_TO_INR) / 40).toFixed(4)} per question`));
+  // Two separate spends, reported separately. Adding them and dividing by the
+  // invoice count would give one number that answers neither "what does it cost
+  // to reconcile an invoice" nor "what does it cost to ask a question".
+  //
+  // Read from what the runs measured, never from a constant. A stage that has
+  // not run has no row, and no price is quoted for it (D65).
+  const spend = await db.modelUsage.findMany({ orderBy: { stage: "asc" } });
+  if (spend.length === 0) {
+    console.log(row("AI cost", "not measured", "no AI stage has run against this database"));
+  }
+  for (const stage of spend) {
+    const usd = costUsd(
+      {
+        promptTokens: stage.promptTokens,
+        outputTokens: stage.outputTokens,
+        thinkingTokens: stage.thinkingTokens,
+      },
+      stage.model,
+    );
+    console.log(
+      row(
+        `${stage.stage} — ${stage.calls} calls`,
+        `$${usd.toFixed(4)}`,
+        `₹${((usd * USD_TO_INR) / stage.unitCount).toFixed(4)} per ${stage.unitLabel}, n=${stage.unitCount}`,
+      ),
+    );
   }
 
   console.log("\n  Simulated, and stated as such: no real payout was made; the batch is");
