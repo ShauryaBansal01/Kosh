@@ -12,6 +12,7 @@
     "test": "vitest run",
     "db:reset": "prisma migrate reset --force",
     "gen": "tsx src/generator/index.ts",
+    "import": "tsx scripts/import.ts",
     "run:daily": "tsx scripts/jobs.ts daily",
     "run:monthly": "tsx scripts/jobs.ts monthly",
     "metrics": "tsx scripts/metrics.ts",

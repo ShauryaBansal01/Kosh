@@ -121,6 +121,58 @@ The single exception is worth naming precisely rather than hiding or excusing. S
 
 Still ahead, and half the margin. If the headline is read as "the model buys you 6.6 points", one unseen batch says 3.3 is the safer expectation. That is the number worth quoting, and it exists only because `--seed` was in the generator the whole time and running it was the obvious thing to do.
 
+## Bring your own data
+
+The fair challenge to any figure above is that Kosh generated the batch it is
+scored on. So it reads real batches too:
+
+```bash
+npm run import -- data/sample --dry-run    # validate, write nothing
+npm run import -- data/sample --replace    # load it
+npm run run:grir                           # reconcile, post, publish exceptions
+npm run metrics -- --no-regen              # report on what you loaded
+```
+
+Seven CSVs in a directory — vendors, purchase orders and their lines, goods
+receipts and their lines, invoices and their lines. Business keys, not database
+ids: a PO line cites `po_number` and a line number, an invoice cites a vendor's
+GSTIN. `data/sample` is a 12-invoice batch that loads cleanly and is worth
+running first.
+
+**What changes on real data is the scoring, and only the scoring.** Every
+accuracy figure in this README is measured against `GroundTruth`, which exists
+because the batch was generated. Real invoices have no answer key, so those
+columns come back as a dash:
+
+```
+KOSH — 12 invoices, imported, unlabelled
+
+  policy                cleared   wrongly cleared     ₹ at risk  needless review
+  default                 33.3%                 —             —                —
+  approve-everything     100.0%                 —             —                —
+
+  exception precision / recall                   — / —
+```
+
+Clearance is still real — it is what the matcher did, and needs no answer key.
+So is every exception. What is gone is the claim that a clearance was *correct*,
+because nothing can establish that without labels. The dash is the point: this
+used to print `0 wrongly cleared, ₹0 at risk, 100% precision`, which is a clean
+bill of health issued by a system that had checked nothing (D73).
+
+The importer refuses what would break the pipeline — a line citing an order that
+is not in the file, a commodity with no GST rate on record, an amount too large
+for the column, `2026-02-31` — and reports every one of them in a single pass
+with its file and line. It does **not** refuse bad accounting. An invoice whose
+total contradicts its own subtotal and tax loads happily, because catching that
+is the job; rejecting it at the door would filter out exactly the rows this
+system exists to find.
+
+On the sample batch it finds nine kinds of problem in twelve invoices —
+duplicate, expired order, missing receipt, missing order, price and quantity
+variances, wrong tax rate, and one invoice that fails its own arithmetic and is
+quarantined rather than posted.
+
 ## The cash position, measured the same way
 
 The books half is measured to the paise. So is the cash half — against a realised outcome, beside a baseline.
@@ -180,7 +232,7 @@ Each of these is a test that fails the build, not a convention:
 | a spent daily quota is not retried | the two kinds of 429 are told apart by quota name, tested on both real bodies |
 | exactly one payment after a crash | chaos test at all five state transitions, counted at the provider |
 
-**361 tests**, including property tests (money never loses a rupee across splits), a chaos suite, and structural guards.
+**386 tests**, including property tests (money never loses a rupee across splits), a chaos suite, and structural guards.
 
 ---
 
@@ -216,7 +268,8 @@ npm i
 npm run metrics                   # ~30s, deterministic pipeline, no API calls
 npm run metrics -- --with-ai      # adds live triage + evals, ~16 min
 npm run robustness                # same code on three unseen seeds, no API calls
-npm test                          # 361 tests
+npm run import -- data/sample --dry-run   # validate a real batch, write nothing
+npm test                          # 386 tests
 ```
 
 Measured on a full `--with-ai` run:

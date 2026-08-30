@@ -74,13 +74,18 @@ async function main(): Promise<void> {
   );
   console.log(`  ${"-".repeat(78)}`);
 
+  // Clearance needs no answer key. The three columns beside it are judgements
+  // about whether that clearance was right, so with no labels they are a dash —
+  // "0 wrongly cleared, ₹0 at risk" would read as a clean bill of health when it
+  // means nothing was checked (D73).
   for (const score of scores) {
+    const scored = (value: string) => (score.labelledCount === 0 ? "—" : value);
     console.log(
       `  ${score.policy.padEnd(20)}` +
         `${pct(score.clearanceRate).padStart(9)}` +
-        `${String(score.falseClearCount).padStart(18)}` +
-        `${rupees(score.falseClearPaise).padStart(14)}` +
-        `${String(score.falseStrandCount).padStart(17)}`,
+        `${scored(String(score.falseClearCount)).padStart(18)}` +
+        `${scored(rupees(score.falseClearPaise)).padStart(14)}` +
+        `${scored(String(score.falseStrandCount)).padStart(17)}`,
     );
   }
 

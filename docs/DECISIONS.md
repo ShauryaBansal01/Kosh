@@ -653,3 +653,45 @@ honest, and instead the most flattering possible reading was the default one.
 Guarded by tests/scoring/unlabelled.test.ts, including the partial-labelling
 case, where clearance must count the whole batch and precision only the labelled
 part.
+
+**D74 — Real data goes in through the front door, and takes its labels' absence with it**
+An evaluator's first question about a reconciliation engine is whether it will
+read their data. Until now the honest answer was no: rows entered only through
+`npm run gen`, and there was no other door.
+
+`npm run import -- <dir>` takes seven CSVs keyed on business identifiers — a PO
+line cites `po_number` and a line number, an invoice cites a vendor's GSTIN —
+and produces the same `Dataset` the generator does, so `persist()` writes it and
+nothing downstream learns where the rows came from. `groundTruth` comes back
+empty, which is the whole reason D73 had to land first.
+
+What it refuses is what would break the pipeline, and the sharp one is
+commodity. `gstBpsFor` throws on an unknown value and runs while loading every
+batch, so a single unrecognised commodity would take down the entire GR/IR pass
+rather than one row. Also refused: references to rows not in the file, amounts
+past the Int32 money column, and dates like 2026-02-31, which `Date.parse`
+otherwise accepts and silently rolls into March. Every problem is reported in one
+pass with its file and line, because making an operator rediscover them one run
+at a time turns a ten-minute import into an afternoon.
+
+What it deliberately does not refuse is bad accounting. An invoice whose total
+contradicts its own subtotal and tax loads happily — detecting that is the
+system's job, and an importer that only accepts clean data proves nothing about
+a reconciliation engine. `partialDelivery` is derived from the quantities rather
+than asked for, on the principle that a field the operator can contradict is a
+field that will eventually be wrong.
+
+Two things fell out of building it. `npm run metrics` always began with
+`db:reset` and `gen`, so running it after an import would silently replace the
+imported batch with seed 42 and produce a report that was correct about entirely
+the wrong data; `--no-regen` reports on what is loaded. And `scripts/grir.ts`
+turned out to carry its own copy of the D73 fault in its policy table — found
+only by running the importer end to end, which is the argument for doing so
+rather than trusting that a fix applied in one place was applied everywhere.
+
+The CSV reader is written rather than installed: forty lines against a transitive
+tree, handling quoted fields, embedded newlines, CRLF, and the UTF-8 BOM Excel
+writes by default, which silently corrupts the first column name if nobody
+strips it. Rupees convert to paise by string arithmetic, never a float —
+`Math.round(parseFloat("8.115") * 100)` is 811, and money is created exactly
+once, here.

@@ -71,10 +71,22 @@ async function main(): Promise<void> {
   const withAi = process.argv.includes("--with-ai");
   const startedAt = Date.now();
 
-  console.log("Regenerating from a clean database…\n");
+  // `--no-regen` reports on the batch already in the database instead of
+  // generating a fresh one. Without it, running this after `npm run import`
+  // would silently replace the imported batch with seed 42 and report on that —
+  // the report would be correct and about entirely the wrong data.
+  const regenerate = !process.argv.includes("--no-regen");
+
+  console.log(
+    regenerate
+      ? "Regenerating from a clean database…\n"
+      : "Reporting on the batch already loaded — not regenerating.\n",
+  );
   const timings: Record<string, number> = {};
-  timings["db:reset"] = run("db:reset");
-  timings["gen"] = run("gen");
+  if (regenerate) {
+    timings["db:reset"] = run("db:reset");
+    timings["gen"] = run("gen");
+  }
   timings["run:grir"] = run("run:grir");
   timings["run:schedule"] = run("run:schedule");
   timings["run:daily"] = run("run:daily");
