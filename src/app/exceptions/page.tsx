@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { db } from "@/db";
-import type { ExceptionType } from "@/generated/prisma/enums";
+import { ExceptionType } from "@/generated/prisma/enums";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +18,17 @@ export default async function Exceptions({
 }: {
   searchParams: Promise<{ type?: string }>;
 }) {
-  const { type: selected } = await searchParams;
+  // The filter arrives from the URL, so it is not known to be an ExceptionType.
+  // Casting it straight into the query turned `?type=anything` into a 500;
+  // checked against the generated enum, an unknown value simply shows the
+  // unfiltered queue. The enum is generated from the schema, so this cannot
+  // drift from the database the way a hand-written list would.
+  const { type: requested } = await searchParams;
+  const selected =
+    requested !== undefined && Object.hasOwn(ExceptionType, requested)
+      ? (requested as ExceptionType)
+      : undefined;
+
   const open = { resolution: { not: "AUTO" } } as const;
 
   const [counts, exceptions, triagedCount, agreedCount] = await Promise.all([

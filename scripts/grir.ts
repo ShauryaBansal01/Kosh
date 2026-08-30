@@ -24,7 +24,9 @@ const OPENING_DATE = new Date("2026-06-01T00:00:00.000Z");
 
 const rupees = (paise: number) =>
   `₹${(paise / 100).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
-const pct = (ratio: number) => `${(ratio * 100).toFixed(1)}%`;
+// null means unlabelled, not zero. Printing a number there would be a claim
+// about accuracy made with no answer key to check it against.
+const pct = (ratio: number | null) => (ratio === null ? "—" : `${(ratio * 100).toFixed(1)}%`);
 
 async function plantedLabels(): Promise<PlantedLabel[]> {
   const rows = await db.groundTruth.findMany();

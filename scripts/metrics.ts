@@ -23,7 +23,7 @@ import { evaluateBatch, loadBatch } from "../src/services/grir/run";
 import { forecastOutflow } from "../src/services/cash/forecast";
 import { deductionAtRisk } from "../src/services/scheduling/decide";
 import { getDisbursableCapacity, OPERATING_BUFFER_PAISE } from "../src/ai/catalogue/cash";
-import { scoreEvaluation, type PlantedLabel } from "./score";
+import { scoreEvaluation, type PlantedLabel, type PolicyScore } from "./score";
 import { scoreForecast } from "./score-cash";
 import { scoreFromRegister } from "./readback";
 
@@ -34,6 +34,7 @@ const USD_TO_INR = 88;
 const rupees = (paise: number) =>
   `₹${(paise / 100).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 const pct = (n: number, d: number) => (d === 0 ? "—" : `${((n / d) * 100).toFixed(1)}%`);
+const ratio = (n: number | null) => (n === null ? "—" : `${(n * 100).toFixed(1)}%`);
 const row = (label: string, value: string, baseline = "") =>
   `  ${label.padEnd(38)}${value.padStart(14)}${baseline === "" ? "" : `    ${baseline}`}`;
 
@@ -89,7 +90,10 @@ async function main(): Promise<void> {
   const labels = await plantedLabels();
   const invoiceCount = batch.invoices.length;
 
-  console.log(`KOSH — ${invoiceCount} invoices, seed 42\n`);
+  // The seed only names something when the batch was generated. Imported data has
+  // no seed, and claiming one would misdescribe where these rows came from.
+  const provenance = labels.length === 0 ? "imported, unlabelled" : "seed 42";
+  console.log(`KOSH — ${invoiceCount} invoices, ${provenance}\n`);
   console.log("═".repeat(74));
   console.log("  GR/IR CLEARANCE — the headline");
   console.log("═".repeat(74));
@@ -102,18 +106,36 @@ async function main(): Promise<void> {
   console.log(
     `  ${"policy".padEnd(20)}${"cleared".padStart(9)}${"wrongly cleared".padStart(18)}${"₹ at risk".padStart(14)}${"needless review".padStart(17)}`,
   );
+  // Clearance is what the policy did and needs no answer key. The three columns
+  // beside it are all judgements about whether it was right, so on unlabelled
+  // data they are a dash, not a zero — "0 wrongly cleared, ₹0 at risk" reads as
+  // a clean bill of health when it actually means nothing was checked.
+  const scored = (score: PolicyScore, value: string) =>
+    score.labelledCount === 0 ? "—" : value;
+
   for (const score of scores) {
     console.log(
       `  ${score.policy.padEnd(20)}${pct(score.clearedCount, score.invoiceCount).padStart(9)}` +
-        `${String(score.falseClearCount).padStart(18)}${rupees(score.falseClearPaise).padStart(14)}` +
-        `${String(score.falseStrandCount).padStart(17)}`,
+        `${scored(score, String(score.falseClearCount)).padStart(18)}` +
+        `${scored(score, rupees(score.falseClearPaise)).padStart(14)}` +
+        `${scored(score, String(score.falseStrandCount)).padStart(17)}`,
     );
   }
   console.log("");
   console.log(row("cleared autonomously", `${operating.clearedCount}/${invoiceCount}`, pct(operating.clearedCount, invoiceCount)));
   console.log(row("routed to a human", String(operating.strandedCount)));
   console.log(row("quarantined, never posted", String(operating.quarantinedCount)));
-  console.log(row("exception precision / recall", `${pct(operating.trueStrandCount, operating.strandedCount + operating.quarantinedCount)} / ${pct(operating.trueStrandCount, operating.trueStrandCount + operating.falseClearCount)}`));
+  console.log(row("exception precision / recall", `${ratio(operating.precision)} / ${ratio(operating.recall)}`));
+
+  if (operating.labelledCount === 0) {
+    console.log("");
+    console.log("  No ground truth for this batch, so nothing above is scored — the accuracy");
+    console.log("  columns are blank rather than zero. Clearance and the exception list are");
+    console.log("  real; whether a clearance was correct is not knowable without labels.");
+  } else if (operating.labelledCount < invoiceCount) {
+    console.log("");
+    console.log(`  Scored against ${operating.labelledCount} of ${invoiceCount} invoices — the rest carry no label.`);
+  }
 
   console.log("\n" + "═".repeat(74));
   console.log("  UNRESOLVED EXCEPTIONS — published in full");

@@ -31,6 +31,13 @@ export type PolicyScore = {
   readonly strandedCount: number;
   readonly quarantinedCount: number;
   readonly clearanceRate: number;
+  /**
+   * How many of `invoiceCount` carry a label. Equal to it on generated data and
+   * zero on real data, which is the case this field exists for: every field
+   * below is scored against the answer key, so all of them are meaningless when
+   * this is 0. Callers must read this before printing any of them.
+   */
+  readonly labelledCount: number;
   /** Cleared, but the batch says it was not clean. */
   readonly falseClearCount: number;
   readonly falseClearPaise: number;
@@ -38,8 +45,9 @@ export type PolicyScore = {
   readonly falseStrandCount: number;
   readonly trueClearCount: number;
   readonly trueStrandCount: number;
-  readonly precision: number;
-  readonly recall: number;
+  /** null when nothing is labelled — there is no answer key to be right against. */
+  readonly precision: number | null;
+  readonly recall: number | null;
 };
 
 export function scoreEvaluation(
@@ -56,15 +64,30 @@ export function scoreEvaluation(
   let falseStrandCount = 0;
   let trueClearCount = 0;
   let trueStrandCount = 0;
+  let labelledCount = 0;
+  /**
+   * Flagged *among the labelled*. Precision cannot use `strandedCount` any more:
+   * that now counts unlabelled invoices too, and scoring those against an answer
+   * key they are not in would understate every policy.
+   */
+  let labelledFlagged = 0;
 
   for (const outcome of evaluation.outcomes) {
-    const label = labelByInvoice.get(outcome.invoiceId);
-    if (label === undefined) continue;
-
     const cleared = outcome.status === "CLEARED";
+
+    // What the policy DID. Knowable without an answer key, so counted for every
+    // invoice. This used to sit below the label check, which meant an unlabelled
+    // batch reported 0% clearance — a filtered numerator over an unfiltered
+    // denominator — while the matcher had in fact cleared more than half of it.
     if (cleared) clearedCount++;
     else if (outcome.status === "QUARANTINED") quarantinedCount++;
     else strandedCount++;
+
+    // Whether it was RIGHT. Needs the answer key, so it stops here without one.
+    const label = labelByInvoice.get(outcome.invoiceId);
+    if (label === undefined) continue;
+    labelledCount++;
+    if (!cleared) labelledFlagged++;
 
     if (cleared && label.isClean) trueClearCount++;
     if (cleared && !label.isClean) {
@@ -75,26 +98,31 @@ export function scoreEvaluation(
     if (!cleared && label.isClean) falseStrandCount++;
   }
 
-  const flagged = strandedCount + quarantinedCount;
-
   return {
     policy: evaluation.policy,
     invoiceCount: evaluation.outcomes.length,
     clearedCount,
     strandedCount,
     quarantinedCount,
-    clearanceRate: clearedCount / evaluation.outcomes.length,
+    clearanceRate:
+      evaluation.outcomes.length === 0 ? 0 : clearedCount / evaluation.outcomes.length,
+    labelledCount,
     falseClearCount,
     falseClearPaise,
     falseStrandCount,
     trueClearCount,
     trueStrandCount,
     // Of what it flagged, how much was really wrong; of what was really wrong,
-    // how much it flagged.
-    precision: flagged === 0 ? 1 : trueStrandCount / flagged,
+    // how much it flagged. Both are null with no labels rather than the 1 they
+    // used to fall back to: an empty confusion matrix is not a perfect one, and
+    // "100%" is the single most misleading thing this could print on real data.
+    precision:
+      labelledCount === 0 ? null : labelledFlagged === 0 ? 1 : trueStrandCount / labelledFlagged,
     recall:
-      trueStrandCount + falseClearCount === 0
-        ? 1
-        : trueStrandCount / (trueStrandCount + falseClearCount),
+      labelledCount === 0
+        ? null
+        : trueStrandCount + falseClearCount === 0
+          ? 1
+          : trueStrandCount / (trueStrandCount + falseClearCount),
   };
 }

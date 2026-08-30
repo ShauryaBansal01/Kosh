@@ -33,7 +33,7 @@ const BASELINE_SEED = 42;
 const DEFAULT_SEEDS = [7, 99, 2026];
 
 const pct = (n: number, d: number) => (d === 0 ? "—" : `${((n / d) * 100).toFixed(1)}%`);
-const ratio = (n: number) => `${(n * 100).toFixed(1)}%`;
+const ratio = (n: number | null) => (n === null ? "—" : `${(n * 100).toFixed(1)}%`);
 
 function run(script: string, args: readonly string[] = []): void {
   execFileSync("npm", ["run", script, ...(args.length > 0 ? ["--", ...args] : [])], {
@@ -70,8 +70,8 @@ type SeedResult = {
   readonly falseClearCount: number;
   readonly falseClearPaise: number;
   readonly falseStrandCount: number;
-  readonly precision: number;
-  readonly recall: number;
+  readonly precision: number | null;
+  readonly recall: number | null;
   readonly aiExact: number | null;
   readonly aiTotal: number | null;
   readonly rulesExact: number | null;

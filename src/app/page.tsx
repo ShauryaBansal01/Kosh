@@ -39,6 +39,11 @@ export default async function Home() {
   const operating = scores[0];
   const worstRisk = Math.max(...scores.map((s) => s.falseClearPaise), 1);
 
+  // Imported data has no answer key, so the three judgement columns have nothing
+  // behind them. Rendering their zeros would turn "nothing was checked" into
+  // "nothing was wrong" — the most flattering possible misreading of this table.
+  const unlabelled = scores[0]!.labelledCount === 0;
+
   return (
     <div className="space-y-10">
       <section>
@@ -132,14 +137,16 @@ export default async function Home() {
                     </td>
                     <td
                       className={`px-4 py-3 text-right ${
-                        score.falseClearCount > 0 ? "text-red-400" : "text-neutral-500"
+                        !unlabelled && score.falseClearCount > 0
+                          ? "text-red-400"
+                          : "text-neutral-500"
                       }`}
                     >
-                      {score.falseClearCount}
+                      {unlabelled ? "—" : score.falseClearCount}
                     </td>
                     <td className="px-4 py-3 text-right">
                       <div className="flex items-center justify-end gap-2">
-                        {score.falseClearPaise > 0 && (
+                        {!unlabelled && score.falseClearPaise > 0 && (
                           <div className="h-1.5 w-16 overflow-hidden rounded-full bg-neutral-800">
                             <div
                               className="h-full bg-red-500/70"
@@ -147,17 +154,25 @@ export default async function Home() {
                             />
                           </div>
                         )}
-                        <span className={score.falseClearPaise > 0 ? "text-red-400" : "text-neutral-500"}>
-                          {rupees(score.falseClearPaise)}
+                        <span
+                          className={
+                            !unlabelled && score.falseClearPaise > 0
+                              ? "text-red-400"
+                              : "text-neutral-500"
+                          }
+                        >
+                          {unlabelled ? "—" : rupees(score.falseClearPaise)}
                         </span>
                       </div>
                     </td>
                     <td
                       className={`px-4 py-3 text-right ${
-                        score.falseStrandCount > 0 ? "text-amber-400" : "text-neutral-500"
+                        !unlabelled && score.falseStrandCount > 0
+                          ? "text-amber-400"
+                          : "text-neutral-500"
                       }`}
                     >
-                      {score.falseStrandCount}
+                      {unlabelled ? "—" : score.falseStrandCount}
                     </td>
                   </tr>
                 );
@@ -167,11 +182,26 @@ export default async function Home() {
         </div>
 
         <p className="mt-3 max-w-3xl text-xs leading-relaxed text-neutral-500">
-          Approve-everything tops the clearance column at 100%. It is the worst policy in the
-          table, and only the ₹ column shows it — which is why no number here appears alone.
-          These baselines are computed from labelled synthetic data and{" "}
-          <span className="text-neutral-400">could not be produced in production</span>, which
-          has no answer key. Nothing in this table reaches the matcher or the ledger.
+          {unlabelled ? (
+            <>
+              This batch carries no ground truth, so the three judgement columns are blank
+              rather than zero —{" "}
+              <span className="text-neutral-400">
+                nothing was checked, which is not the same as nothing being wrong
+              </span>
+              . Clearance is still real: it is what the matcher did, and needs no answer key.
+              This is exactly what the table looks like in production, which is why the caption
+              below has always said it could not be produced there.
+            </>
+          ) : (
+            <>
+              Approve-everything tops the clearance column at 100%. It is the worst policy in
+              the table, and only the ₹ column shows it — which is why no number here appears
+              alone. These baselines are computed from labelled synthetic data and{" "}
+              <span className="text-neutral-400">could not be produced in production</span>,
+              which has no answer key. Nothing in this table reaches the matcher or the ledger.
+            </>
+          )}
         </p>
       </section>
 

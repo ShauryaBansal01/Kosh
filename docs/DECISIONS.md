@@ -607,3 +607,49 @@ not hold across replicas, and keys on a forwarded IP that anyone can set. There
 is no authentication anywhere in this project and no tenant boundary. The README
 says so in the simplifications section instead of leaving a reviewer to find it,
 because an unstated gap reads as an oversight and a stated one reads as scope.
+
+**D72 — An unknown filter shows everything; an unbounded map is named, not fixed**
+Two judgement calls from the verification pass, both about what a guard should
+do when it cannot do the obvious thing.
+
+`?type=` on the exception queue was cast straight into the Prisma query, so any
+value that was not an `ExceptionType` returned a 500. Checked against the
+generated enum instead, and an unrecognised value falls back to the unfiltered
+queue rather than 404 — a stale link after an enum rename should show the queue,
+not an error, and the queue is the page's whole point. Checked with
+`Object.hasOwn`, not `in`: `in` walks the prototype chain, so `?type=toString`
+would have passed the guard and 500ed exactly as before.
+
+`MAX_TRACKED_KEYS` in the rate limiter was commented as a bound and is not one —
+the sweep reclaims expired windows, so a burst of live keys grows the map past
+it. Bounding it properly means evicting a live caller, which hands an attacker a
+way to clear someone else's window: a worse failure than the memory it saves,
+for a guard already stated as per-instance and spoofable (D71). The comment now
+says what the number does. Same principle as D65 and D68 — the fix for a claim
+the code does not support is usually the claim.
+
+**D73 — An empty confusion matrix is not a perfect one**
+Asked what happens if an evaluator loads real data, the answer turned out to be
+that the report lies. `scoreEvaluation` skipped unlabelled invoices before it
+counted anything, so 200 real invoices produced `0.0% cleared, 0 wrongly
+cleared, ₹0 at risk, 100% precision, 100% recall`. Measured, not reasoned: the
+true clearance on that same batch is 55.0%.
+
+Two faults compounded. `clearedCount` was incremented below the label check
+while `clearanceRate` divided by every outcome — a filtered numerator over an
+unfiltered denominator. And `precision`/`recall` fell back to `1` when nothing
+was flagged, which is a fine convention for a labelled batch that happened to
+flag nothing and a catastrophic one for a batch with no answer key at all.
+
+The split now follows what is knowable. What the policy DID — cleared, stranded,
+quarantined — needs no labels and is counted for every invoice. Whether it was
+RIGHT is `null` without them, and every display renders that as an em dash
+rather than a zero. `labelledCount` is on the score so a caller cannot print an
+accuracy figure without first seeing how much of the batch it covers, the same
+way `coveragePct` works in score-cash.ts (D62).
+
+It never crashed. That is what made it dangerous: silence would have been
+honest, and instead the most flattering possible reading was the default one.
+Guarded by tests/scoring/unlabelled.test.ts, including the partial-labelling
+case, where clearance must count the whole batch and precision only the labelled
+part.

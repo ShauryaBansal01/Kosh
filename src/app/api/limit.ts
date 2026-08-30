@@ -14,7 +14,14 @@
 const WINDOW_MS = 60_000;
 const MAX_REQUESTS = 10;
 
-/** Bounded so a stream of distinct keys cannot grow this map without limit. */
+/**
+ * The size at which expired entries get swept, so the map tracks live callers
+ * rather than every key ever seen. It is a reclaim trigger, not a hard cap: if
+ * every tracked window is still open the map does grow past it. Bounding it
+ * properly means evicting live callers, which would hand an attacker a way to
+ * clear someone else's window — worse than the memory it saves, for a guard
+ * that is already per-instance and already spoofable.
+ */
 const MAX_TRACKED_KEYS = 10_000;
 
 type Window = { count: number; resetAt: number };
