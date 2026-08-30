@@ -136,8 +136,21 @@ npm run metrics -- --no-regen              # report on what you loaded
 Seven CSVs in a directory — vendors, purchase orders and their lines, goods
 receipts and their lines, invoices and their lines. Business keys, not database
 ids: a PO line cites `po_number` and a line number, an invoice cites a vendor's
-GSTIN. `data/sample` is a 12-invoice batch that loads cleanly and is worth
+GSTIN. `data/sample` is a 13-invoice batch that loads cleanly and is worth
 running first.
+
+**Your commodities are not this project's commodities.** The built-in GST table
+covers the ten a grocery wholesaler buys. Anything else — steel, textiles, a
+freight line — loads by declaring its own rate in an optional `gst_bps` column:
+
+```csv
+po_number,line_no,sku,description,commodity,qty,rate,gst_bps
+PO-2026-009,1,FRT-ROAD-FTL,Road freight full truck load,FREIGHT,12,18500.00,1800
+```
+
+Blank for a commodity the table knows, and if you give a rate that contradicts
+the table the import stops rather than guessing which of you is right. The rate
+is stored on the line, not looked up, because real GST is per-HSN and moves.
 
 **What changes on real data is the scoring, and only the scoring.** Every
 accuracy figure in this README is measured against `GroundTruth`, which exists
@@ -232,7 +245,7 @@ Each of these is a test that fails the build, not a convention:
 | a spent daily quota is not retried | the two kinds of 429 are told apart by quota name, tested on both real bodies |
 | exactly one payment after a crash | chaos test at all five state transitions, counted at the provider |
 
-**386 tests**, including property tests (money never loses a rupee across splits), a chaos suite, and structural guards.
+**390 tests**, including property tests (money never loses a rupee across splits), a chaos suite, and structural guards.
 
 ---
 
@@ -269,7 +282,7 @@ npm run metrics                   # ~30s, deterministic pipeline, no API calls
 npm run metrics -- --with-ai      # adds live triage + evals, ~16 min
 npm run robustness                # same code on three unseen seeds, no API calls
 npm run import -- data/sample --dry-run   # validate a real batch, write nothing
-npm test                          # 386 tests
+npm test                          # 390 tests
 ```
 
 Measured on a full `--with-ai` run:

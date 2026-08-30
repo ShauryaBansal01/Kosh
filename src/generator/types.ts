@@ -31,6 +31,8 @@ export type PoLineRow = {
   readonly sku: string;
   readonly description: string;
   readonly commodity: string;
+  /** Basis points. Carried on the row so an importer can supply its own. */
+  readonly gstBps: number;
   readonly qty: number;
   readonly ratePaise: number;
   readonly amountPaise: number;

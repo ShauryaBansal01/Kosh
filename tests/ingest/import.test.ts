@@ -103,15 +103,22 @@ const MINIMAL: Record<string, string[]> = {
 
 const dirs: string[] = [];
 
-function batch(overrides: Record<string, string[]> = {}): string {
+function batch(
+  overrides: Record<string, string[]> = {},
+  headers: Record<string, string> = {},
+): string {
   const dir = mkdtempSync(join(tmpdir(), "kosh-import-"));
   dirs.push(dir);
   for (const name of Object.keys(HEADERS)) {
     const rows = overrides[name] ?? MINIMAL[name] ?? [];
-    writeFileSync(join(dir, `${name}.csv`), `${HEADERS[name]}\n${rows.join("\n")}\n`, "utf8");
+    const head = headers[name] ?? HEADERS[name];
+    writeFileSync(join(dir, `${name}.csv`), `${head}\n${rows.join("\n")}\n`, "utf8");
   }
   return dir;
 }
+
+/** po_lines declaring the optional rate column. */
+const PO_LINES_WITH_RATE = { po_lines: `${HEADERS["po_lines"]},gst_bps` };
 
 afterAll(() => {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
@@ -138,15 +145,60 @@ describe("loading a batch", () => {
     expect(result.problems.some((p) => p.file === "vendors.csv")).toBe(true);
   });
 
-  test("an unknown commodity is refused at the door", () => {
-    // gstBpsFor throws, and it runs while loading every batch — so one bad
-    // commodity would take down the whole GR/IR pass rather than one row.
+  test("an off-table commodity loads when it declares its own GST rate", () => {
+    // The built-in table is ten grocery commodities. Steel, textiles and a
+    // consulting line are all legitimate; refusing them made this importer
+    // useless to anyone who is not a grocery wholesaler (D75).
+    const result = loadFromDirectory(
+      batch(
+        { po_lines: ["PO-1,1,STL-1,Steel angle 40mm,STEEL,10,100.00,1800"] },
+        PO_LINES_WITH_RATE,
+      ),
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.dataset.poLines[0]?.commodity).toBe("STEEL");
+    expect(result.dataset.poLines[0]?.gstBps).toBe(1800);
+  });
+
+  test("an off-table commodity with no rate says exactly what to add", () => {
     const result = loadFromDirectory(
       batch({ po_lines: ["PO-1,1,X-1,Mystery goods,UNOBTAINIUM,10,100.00"] }),
     );
     expect(result.ok).toBe(false);
     if (result.ok) return;
-    expect(result.problems[0]?.message).toContain("no GST rate");
+    expect(result.problems[0]?.message).toContain("gst_bps");
+  });
+
+  test("a known commodity still gets its rate from the table", () => {
+    const result = loadFromDirectory(batch());
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.dataset.poLines[0]?.gstBps).toBe(500); // RICE
+  });
+
+  test("a declared rate that contradicts the table is a contradiction, not a preference", () => {
+    const result = loadFromDirectory(
+      batch(
+        { po_lines: ["PO-1,1,RICE-1,Rice 25kg,RICE,10,100.00,1800"] },
+        PO_LINES_WITH_RATE,
+      ),
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.problems[0]?.message).toContain("contradicts");
+  });
+
+  test("a rate over 100% is caught, because 18 does not mean 18 percent", () => {
+    const result = loadFromDirectory(
+      batch(
+        { po_lines: ["PO-1,1,STL-1,Steel angle,STEEL,10,100.00,99999"] },
+        PO_LINES_WITH_RATE,
+      ),
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.problems[0]?.message).toContain("over 100%");
   });
 
   test("a reference to a row that is not in the file is reported with its line", () => {
@@ -238,8 +290,12 @@ describe("the sample batch shipped with the repo", () => {
     const result = loadFromDirectory(join(import.meta.dirname, "..", "..", "data", "sample"));
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.summary.invoices).toBe(12);
+    expect(result.summary.invoices).toBe(13);
     expect(result.summary.vendors).toBe(6);
     expect(result.dataset.groundTruth).toHaveLength(0);
+    // One line is FREIGHT, which the built-in table has never heard of. It
+    // carries its own rate, and that is the whole point of shipping it.
+    const freight = result.dataset.poLines.find((line) => line.commodity === "FREIGHT");
+    expect(freight?.gstBps).toBe(1800);
   });
 });

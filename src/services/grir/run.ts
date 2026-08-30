@@ -7,7 +7,6 @@
  * persisted; the baselines exist to be compared against, not to be believed.
  */
 
-import { gstBpsFor } from "../../domain/gst";
 import { paise, varianceBps } from "../../domain/money";
 import { evaluate as evaluateTolerance } from "../../domain/tolerance";
 import { startOfDay } from "../../domain/period";
@@ -58,7 +57,7 @@ export async function loadBatch(db: PrismaClient): Promise<Batch> {
         sku: line.sku,
         description: line.description,
         commodity: line.commodity,
-        gstBps: gstBpsFor(line.commodity),
+        gstBps: line.gstBps,
         qty: line.qty,
         ratePaise: line.ratePaise,
         receivedQty: receivedByPoLine.get(line.id) ?? null,

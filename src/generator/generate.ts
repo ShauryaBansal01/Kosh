@@ -354,6 +354,7 @@ export function generate(seed: number, options: GenerateOptions = {}): Dataset {
         sku: line.skuSpec.sku,
         description: line.skuSpec.poDescription,
         commodity: line.skuSpec.commodity,
+        gstBps: gstBpsFor(line.skuSpec.commodity),
         qty: line.poQty,
         ratePaise: line.ratePaise,
         amountPaise: line.poQty * line.ratePaise,

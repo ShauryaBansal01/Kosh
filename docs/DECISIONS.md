@@ -695,3 +695,32 @@ writes by default, which silently corrupts the first column name if nobody
 strips it. Rupees convert to paise by string arithmetic, never a float —
 `Math.round(parseFloat("8.115") * 100)` is 811, and money is created exactly
 once, here.
+
+**D75 — The GST rate is a fact about the line, not a lookup from a table of ten**
+The importer landed refusing any commodity outside `COMMODITY_GST` — the ten a
+grocery wholesaler buys. The reasoning was sound and the result was useless: an
+evaluator with steel, textiles, pharmaceuticals or a freight line would have had
+every purchase-order line rejected, which is most evaluators. An importer nobody
+can import into answers the question it was built for in the negative.
+
+The block was real, though. `gstBpsFor` throws on an unknown commodity and is
+called while loading every batch, so the rate genuinely had to come from
+somewhere. It had nowhere to come from because it was never stored — derived
+fresh from the commodity on each load.
+
+So `POLine.gstBps` now holds it. That is the more honest model anyway: real GST
+is per-HSN and changes by notification, so a rate is a fact about a line at a
+point in time rather than a property of the word "RICE" forever. The generator
+fills it from the same table it always used, `loadBatch` reads the column instead
+of calling the lookup, and one throw leaves the batch-load path.
+
+An imported line takes the table's rate when the commodity is known, its own
+`gst_bps` when it is not, and is refused when it declares one that contradicts
+the table — a contradiction is not a preference, and which side is right is not
+the importer's to guess. Rates are basis points and capped at 10,000, which
+catches the operator who typed 18 meaning eighteen percent.
+
+`data/sample` carries a FREIGHT line at 1800 bps precisely so the capability is
+demonstrated rather than merely tested. It reconciles clean, which is the proof
+that matters: the declared rate reaches the tax check, and a wrong one there
+would raise TAX_MISMATCH on an invoice that is correct.

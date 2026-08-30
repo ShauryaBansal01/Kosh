@@ -10,10 +10,14 @@
  * WHAT THIS REFUSES, AND WHAT IT DELIBERATELY DOES NOT.
  *
  * It refuses what would break the pipeline: a line pointing at an order that is
- * not in the file, a commodity outside the GST table (gstBpsFor throws, and it
- * is called while loading every batch, so one unknown commodity would take the
- * whole run down), an amount too large for the column, a date that does not
- * exist.
+ * not in the file, an amount too large for the column, a date that does not
+ * exist, a GST rate that cannot be established.
+ *
+ * That last one is deliberately not a closed list. The built-in commodity table
+ * covers the ten this project's own batches use; a real batch will carry others,
+ * and those simply have to declare a `gst_bps` column. Refusing an unrecognised
+ * commodity outright — which this did at first — made the importer useless to
+ * anyone who is not a grocery wholesaler (D75).
  *
  * It does not refuse bad accounting. An invoice whose total disagrees with its
  * own subtotal and tax loads happily, because detecting that is the system's
@@ -24,10 +28,11 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { COMMODITY_GST } from "../domain/gst";
+import { COMMODITY_GST, gstBpsFor } from "../domain/gst";
 import { MAX_PAISE } from "../domain/money";
 import { parseCsv, type CsvRecord } from "./csv";
 import {
+  basisPoints,
   boolean,
   count,
   isoDate,
@@ -214,16 +219,38 @@ export function loadFromDirectory(dir: string): ImportResult {
       return [];
     }
 
-    // gstBpsFor throws on an unknown commodity and runs while loading every
-    // batch, so one bad value here would take down the entire GR/IR pass.
-    if (!COMMODITIES.includes(commodity.toUpperCase())) {
+    // A GST rate has to come from somewhere. The built-in table covers the ten
+    // commodities this project's own batches use; anything else — steel,
+    // textiles, a consulting line — is perfectly legitimate and simply has to
+    // say its own rate. Refusing it outright made the importer useless to
+    // anyone outside a grocery wholesaler, which is most people (D75).
+    const known = COMMODITIES.includes(commodity.toUpperCase());
+    const declared = f["gst_bps"] ?? "";
+    let gstBps: number | null;
+
+    if (declared !== "") {
+      gstBps = basisPoints(s, "gst_bps", declared);
+      // Both given and disagreeing is a contradiction, not a preference. Which
+      // one is right is not for the importer to guess.
+      if (gstBps !== null && known && gstBps !== gstBpsFor(commodity.toUpperCase())) {
+        note(
+          "po_lines",
+          record.line,
+          `gst_bps ${gstBps} contradicts the ${gstBpsFor(commodity.toUpperCase())} on file for ${commodity.toUpperCase()}`,
+        );
+        return [];
+      }
+    } else if (known) {
+      gstBps = gstBpsFor(commodity.toUpperCase());
+    } else {
       note(
         "po_lines",
         record.line,
-        `commodity "${commodity}" has no GST rate on file — one of ${COMMODITIES.join(", ")}`,
+        `commodity "${commodity}" is not one of ${COMMODITIES.join(", ")} — add a gst_bps column giving its rate in basis points (1800 for 18%)`,
       );
       return [];
     }
+    if (gstBps === null) return [];
     const poId = poIdByNumber.get(poNumber);
     if (poId === undefined) {
       note("po_lines", record.line, `po_number ${poNumber} is not in purchase_orders.csv`);
@@ -254,6 +281,7 @@ export function loadFromDirectory(dir: string): ImportResult {
         sku,
         description,
         commodity: commodity.toUpperCase(),
+        gstBps,
         qty,
         ratePaise,
         amountPaise,

@@ -162,6 +162,11 @@ model POLine {
   sku         String
   description String
   commodity   String
+  // The GST rate that applies to this line, in basis points. Stored rather than
+  // looked up from the commodity, because real GST is per-HSN and changes over
+  // time, and because an imported batch may carry commodities the built-in
+  // table has never heard of (DECISIONS D75).
+  gstBps      Int    @default(0)
   qty         Int
   ratePaise   Int
   amountPaise Int

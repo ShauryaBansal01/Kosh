@@ -116,3 +116,19 @@ export function rupeesToPaise(sink: Sink, column: string, value: string): number
   }
   return paise;
 }
+
+/**
+ * A GST rate in basis points — 1800 for 18%. Percentages are integer bps
+ * everywhere in this project for the same reason money is integer paise: 18.5%
+ * as a float is not 18.5%. Capped at 100%, which no tax rate exceeds and which
+ * catches the operator who typed 18 meaning eighteen percent.
+ */
+export function basisPoints(sink: Sink, column: string, value: string): number | null {
+  const parsed = integer(sink, column, value);
+  if (parsed === null) return null;
+  if (parsed < 0) return fail(sink, `${column} is ${parsed}; a rate cannot be negative`);
+  if (parsed > 10_000) {
+    return fail(sink, `${column} is ${parsed} basis points, over 100% — 1800 means 18%`);
+  }
+  return parsed;
+}
