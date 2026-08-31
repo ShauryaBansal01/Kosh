@@ -9,6 +9,7 @@
 
 import { COMMODITY_GST, gstBpsFor } from "../domain/gst";
 import type { MsmeCategory } from "../domain/statutory";
+import type { CreditBasis } from "../generated/prisma/enums";
 
 export type SkuSpec = {
   readonly sku: string;
@@ -240,6 +241,7 @@ export type VendorSpec = {
   readonly name: string;
   readonly stateCode: string;
   readonly creditDays: number;
+  readonly creditBasis: CreditBasis;
   readonly msmeStatus: boolean;
   readonly msmeCategory: MsmeCategory;
   readonly hasWrittenAgreement: boolean;
@@ -249,33 +251,39 @@ export type VendorSpec = {
  * 25 vendors. The MSME mix is deliberate: enough registered MICRO/SMALL vendors
  * for the statutory clock to bind on a real fraction of the batch, plus MEDIUM
  * and TRADER entries that look covered but are not.
+ *
+ * `creditBasis` is deliberately mixed, and the pairings matter more than the
+ * ratio: Anand and Deccan both run 30 days, Bharat and Eastern both 45, Chetana
+ * and Himalaya both 60, Konkan and Sahyadri both 15 — and each pair disagrees on
+ * the basis. Two vendors with identical terms and different due dates is the
+ * whole point, and it is invisible unless the data contains the pair (D76).
  */
 export const VENDORS: readonly VendorSpec[] = [
-  { name: "Anand Fresh Produce", stateCode: "27", creditDays: 30, msmeStatus: true, msmeCategory: "MICRO", hasWrittenAgreement: false },
-  { name: "Bharat Agro Traders", stateCode: "27", creditDays: 45, msmeStatus: true, msmeCategory: "TRADER", hasWrittenAgreement: true },
-  { name: "Chetana Foods Pvt Ltd", stateCode: "29", creditDays: 60, msmeStatus: false, msmeCategory: "NONE", hasWrittenAgreement: true },
-  { name: "Deccan Grain Suppliers", stateCode: "36", creditDays: 30, msmeStatus: true, msmeCategory: "SMALL", hasWrittenAgreement: true },
-  { name: "Eastern Spice Company", stateCode: "19", creditDays: 45, msmeStatus: true, msmeCategory: "SMALL", hasWrittenAgreement: false },
-  { name: "Ganesh Oil Mills", stateCode: "24", creditDays: 30, msmeStatus: true, msmeCategory: "MICRO", hasWrittenAgreement: true },
-  { name: "Himalaya Tea Estates", stateCode: "19", creditDays: 60, msmeStatus: false, msmeCategory: "NONE", hasWrittenAgreement: true },
-  { name: "Indus Packaging Works", stateCode: "27", creditDays: 30, msmeStatus: true, msmeCategory: "SMALL", hasWrittenAgreement: false },
-  { name: "Jaya Rice Traders", stateCode: "33", creditDays: 45, msmeStatus: true, msmeCategory: "TRADER", hasWrittenAgreement: false },
-  { name: "Konkan Farm Collective", stateCode: "27", creditDays: 15, msmeStatus: true, msmeCategory: "MICRO", hasWrittenAgreement: false },
-  { name: "Laxmi Sugar Mills Ltd", stateCode: "09", creditDays: 60, msmeStatus: false, msmeCategory: "NONE", hasWrittenAgreement: true },
-  { name: "Malabar Coast Exports", stateCode: "32", creditDays: 45, msmeStatus: true, msmeCategory: "MEDIUM", hasWrittenAgreement: true },
-  { name: "Nashik Onion Growers", stateCode: "27", creditDays: 30, msmeStatus: true, msmeCategory: "MICRO", hasWrittenAgreement: false },
-  { name: "Orient Flour Mills", stateCode: "09", creditDays: 45, msmeStatus: true, msmeCategory: "SMALL", hasWrittenAgreement: true },
-  { name: "Punjab Wheat Syndicate", stateCode: "03", creditDays: 60, msmeStatus: false, msmeCategory: "NONE", hasWrittenAgreement: false },
-  { name: "Quality Cold Chain Pvt", stateCode: "29", creditDays: 30, msmeStatus: true, msmeCategory: "MEDIUM", hasWrittenAgreement: true },
-  { name: "Rajasthan Pulse House", stateCode: "08", creditDays: 45, msmeStatus: true, msmeCategory: "SMALL", hasWrittenAgreement: false },
-  { name: "Sahyadri Vegetables", stateCode: "27", creditDays: 15, msmeStatus: true, msmeCategory: "MICRO", hasWrittenAgreement: true },
-  { name: "Tamil Nadu Oil Traders", stateCode: "33", creditDays: 30, msmeStatus: true, msmeCategory: "TRADER", hasWrittenAgreement: true },
-  { name: "Uttam Packaging Solutions", stateCode: "24", creditDays: 45, msmeStatus: true, msmeCategory: "SMALL", hasWrittenAgreement: false },
-  { name: "Vidarbha Cotton & Grain", stateCode: "27", creditDays: 60, msmeStatus: false, msmeCategory: "NONE", hasWrittenAgreement: true },
-  { name: "Western Agro Logistics", stateCode: "24", creditDays: 30, msmeStatus: true, msmeCategory: "MEDIUM", hasWrittenAgreement: false },
-  { name: "Yamuna Fresh Foods", stateCode: "09", creditDays: 15, msmeStatus: true, msmeCategory: "MICRO", hasWrittenAgreement: false },
-  { name: "Zenith Commodity Traders", stateCode: "27", creditDays: 45, msmeStatus: true, msmeCategory: "TRADER", hasWrittenAgreement: false },
-  { name: "Aroma Spice Processors", stateCode: "32", creditDays: 30, msmeStatus: true, msmeCategory: "SMALL", hasWrittenAgreement: true },
+  { name: "Anand Fresh Produce", stateCode: "27", creditDays: 30, creditBasis: "INVOICE_DATE", msmeStatus: true, msmeCategory: "MICRO", hasWrittenAgreement: false },
+  { name: "Bharat Agro Traders", stateCode: "27", creditDays: 45, creditBasis: "INVOICE_DATE", msmeStatus: true, msmeCategory: "TRADER", hasWrittenAgreement: true },
+  { name: "Chetana Foods Pvt Ltd", stateCode: "29", creditDays: 60, creditBasis: "INVOICE_DATE", msmeStatus: false, msmeCategory: "NONE", hasWrittenAgreement: true },
+  { name: "Deccan Grain Suppliers", stateCode: "36", creditDays: 30, creditBasis: "GRN_ACCEPTANCE", msmeStatus: true, msmeCategory: "SMALL", hasWrittenAgreement: true },
+  { name: "Eastern Spice Company", stateCode: "19", creditDays: 45, creditBasis: "GRN_ACCEPTANCE", msmeStatus: true, msmeCategory: "SMALL", hasWrittenAgreement: false },
+  { name: "Ganesh Oil Mills", stateCode: "24", creditDays: 30, creditBasis: "GRN_ACCEPTANCE", msmeStatus: true, msmeCategory: "MICRO", hasWrittenAgreement: true },
+  { name: "Himalaya Tea Estates", stateCode: "19", creditDays: 60, creditBasis: "GRN_ACCEPTANCE", msmeStatus: false, msmeCategory: "NONE", hasWrittenAgreement: true },
+  { name: "Indus Packaging Works", stateCode: "27", creditDays: 30, creditBasis: "INVOICE_DATE", msmeStatus: true, msmeCategory: "SMALL", hasWrittenAgreement: false },
+  { name: "Jaya Rice Traders", stateCode: "33", creditDays: 45, creditBasis: "INVOICE_DATE", msmeStatus: true, msmeCategory: "TRADER", hasWrittenAgreement: false },
+  { name: "Konkan Farm Collective", stateCode: "27", creditDays: 15, creditBasis: "INVOICE_DATE", msmeStatus: true, msmeCategory: "MICRO", hasWrittenAgreement: false },
+  { name: "Laxmi Sugar Mills Ltd", stateCode: "09", creditDays: 60, creditBasis: "INVOICE_DATE", msmeStatus: false, msmeCategory: "NONE", hasWrittenAgreement: true },
+  { name: "Malabar Coast Exports", stateCode: "32", creditDays: 45, creditBasis: "GRN_ACCEPTANCE", msmeStatus: true, msmeCategory: "MEDIUM", hasWrittenAgreement: true },
+  { name: "Nashik Onion Growers", stateCode: "27", creditDays: 30, creditBasis: "INVOICE_DATE", msmeStatus: true, msmeCategory: "MICRO", hasWrittenAgreement: false },
+  { name: "Orient Flour Mills", stateCode: "09", creditDays: 45, creditBasis: "INVOICE_DATE", msmeStatus: true, msmeCategory: "SMALL", hasWrittenAgreement: true },
+  { name: "Punjab Wheat Syndicate", stateCode: "03", creditDays: 60, creditBasis: "INVOICE_DATE", msmeStatus: false, msmeCategory: "NONE", hasWrittenAgreement: false },
+  { name: "Quality Cold Chain Pvt", stateCode: "29", creditDays: 30, creditBasis: "GRN_ACCEPTANCE", msmeStatus: true, msmeCategory: "MEDIUM", hasWrittenAgreement: true },
+  { name: "Rajasthan Pulse House", stateCode: "08", creditDays: 45, creditBasis: "GRN_ACCEPTANCE", msmeStatus: true, msmeCategory: "SMALL", hasWrittenAgreement: false },
+  { name: "Sahyadri Vegetables", stateCode: "27", creditDays: 15, creditBasis: "GRN_ACCEPTANCE", msmeStatus: true, msmeCategory: "MICRO", hasWrittenAgreement: true },
+  { name: "Tamil Nadu Oil Traders", stateCode: "33", creditDays: 30, creditBasis: "INVOICE_DATE", msmeStatus: true, msmeCategory: "TRADER", hasWrittenAgreement: true },
+  { name: "Uttam Packaging Solutions", stateCode: "24", creditDays: 45, creditBasis: "INVOICE_DATE", msmeStatus: true, msmeCategory: "SMALL", hasWrittenAgreement: false },
+  { name: "Vidarbha Cotton & Grain", stateCode: "27", creditDays: 60, creditBasis: "INVOICE_DATE", msmeStatus: false, msmeCategory: "NONE", hasWrittenAgreement: true },
+  { name: "Western Agro Logistics", stateCode: "24", creditDays: 30, creditBasis: "INVOICE_DATE", msmeStatus: true, msmeCategory: "MEDIUM", hasWrittenAgreement: false },
+  { name: "Yamuna Fresh Foods", stateCode: "09", creditDays: 15, creditBasis: "INVOICE_DATE", msmeStatus: true, msmeCategory: "MICRO", hasWrittenAgreement: false },
+  { name: "Zenith Commodity Traders", stateCode: "27", creditDays: 45, creditBasis: "INVOICE_DATE", msmeStatus: true, msmeCategory: "TRADER", hasWrittenAgreement: false },
+  { name: "Aroma Spice Processors", stateCode: "32", creditDays: 30, creditBasis: "INVOICE_DATE", msmeStatus: true, msmeCategory: "SMALL", hasWrittenAgreement: true },
 ];
 
 export function gstinFor(spec: VendorSpec, index: number): string {

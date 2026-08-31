@@ -724,3 +724,101 @@ catches the operator who typed 18 meaning eighteen percent.
 demonstrated rather than merely tested. It reconciles clean, which is the proof
 that matters: the declared rate reaches the tax check, and a wrong one there
 would raise TAX_MISMATCH on an invoice that is correct.
+
+**D76 — The credit term runs from whichever clock the contract names, and may not have started**
+`Vendor.creditBasis` is `INVOICE_DATE` or `GRN_ACCEPTANCE`. Both are ordinary
+terms in Indian B2B, so hardcoding either is wrong for half the vendors. The
+statutory clock is deliberately *not* part of the choice — it always runs from
+acceptance — and that asymmetry is the point: an `INVOICE_DATE` vendor can owe by
+law before they owe by contract, which is the reason two clocks exist at all. On
+seed 42 the statutory date binds first on 51 payables.
+
+The hard part is not the branch, it is the absence. A `GRN_ACCEPTANCE` vendor
+whose goods have not arrived has **no** credit due date. Not a far-future date,
+and emphatically not the invoice date: the term has not started. Defaulting it
+would produce a payment plan that reads as compliant for a clock that is not
+running — the most dangerous kind of wrong number, because it looks like an
+answer.
+
+So `Payable.creditDueDate` is nullable and `DualClock` is a discriminated union
+rather than a record of nullable fields. The invariant is real: no acceptance
+means neither clock has started, so when the credit date is absent the statutory
+one is too. Encoding that in the type means a caller who has ruled out the
+undetermined case gets real Dates from then on, with no assertion to forget and
+no `??` that could quietly invent one.
+
+Every reader states what it does with the absence. The scheduler refuses the
+payable and says why; it becomes `BLOCKED`, not `SCHEDULED`, and keeps a null pay
+date. Payment claims only `SCHEDULED` rows, so a blocked payable is structurally
+unreachable rather than merely unlikely. The cash forecast already skipped
+payables with no date and now skips these for the same reason. The close
+dashboard shows them in full, and `npm run metrics` counts them.
+
+**They were already in the exception queue, and that is not a coincidence.** An
+undetermined term requires no acceptance, which requires no receipt — which is
+exactly what `MISSING_GRN` and `MISSING_PO` detect. On seed 42 all 7 undetermined
+payables carry one of those two, 4 and 3 respectively, with zero orphans. So this
+needed no eleventh `ExceptionType`: adding one would have disturbed the model's
+type enum, the verifier's preconditions and the measured triage accuracy, to
+publish a fact reconciliation had already published from the other side.
+
+Cost: one enum, one nullable column, and a union that every date reader has to
+narrow. Reconciliation is untouched — clearance, precision, recall and every
+exception count are byte-identical on seed 42.
+
+**D77 — The bank gets its own exception vocabulary, and its own answer key**
+GR/IR proves the invoice agreed with the goods. Until this existed nothing proved
+the money agreed with the invoice: the system could forecast cash, schedule a
+payment and execute it while never establishing that anything left the account. A
+payment run is a claim; a statement is evidence.
+
+`BankExceptionType` is a separate enum from `ExceptionType`, deliberately. Folding
+seven bank breaks into the GR/IR enum would have changed the type list the triage
+model chooses from, the verifier's preconditions, and the measured 92.2% — all to
+describe a population those ten types never touch. Same reasoning as D76, applied
+before rather than after.
+
+Three passes, narrowing: the provider's reference quoted in the narration
+(identity), then amount inside a tight date window, then amount inside a wider
+one. Each consumes what it claims, so a weaker rule cannot take a line a stronger
+one owns. Amount is never approximate — one paisa out is a PARTIAL_PAYMENT, not a
+match with a rounding note, because the whole value of "reconciled" is that the
+rupees agreed exactly.
+
+**Two bugs worth recording, both found by running it rather than reading it.**
+
+The first was in the scorer. It counted a planted TIMING_DIFFERENCE as missed
+whenever no exception was raised against it — but a slipped value date the matcher
+reconciles *through* is the matcher working. Recall read 65.2% for succeeding.
+Planted breaks are now `reported` or `absorbed`, and only a break that is neither
+counts as missed.
+
+The second was in the matcher. The bank-fee test ran before the near-miss test, so
+a ₹499.99 payment against a ₹500 invoice — below the fee ceiling — was filed as a
+bank charge and the shortfall vanished. Near-miss now runs first, bounded by
+`nearMissBps` so a ₹250 fee is not reported as a ₹49,750 shortfall against whatever
+settlement happens to be open.
+
+**The baseline ties, and it is published tied.** Every settlement in this batch has
+a distinct amount, so amount-only matching never meets the ambiguity it would
+mishandle: 54 matched either way, zero wrong either way. What separates them is
+confidence — the default knows 46 from the provider's reference, the baseline
+infers all 54 from coincidence. Planting amount collisions so the baseline would
+lose was available and refused: that is writing the exam to suit the answer, which
+is the thing D67 exists to prevent.
+
+**D78 — The vendor page is a lens, never a second opinion**
+`/vendors` and `/vendors/[id]` answer "show me this supplier" — every order,
+receipt, invoice, clock and payment in one place. It also absorbs the missing
+invoice register, because browsing invoices is nearly always browsing one vendor's
+invoices.
+
+It reads and does nothing else: no writes, no posts, no answer key. Its figures come
+from the same tables the report reads, so a number here that disagrees with
+`npm run metrics` is a bug in one of them rather than a competing view. This is the
+only screen where `creditBasis` is visible, and therefore the only place a reader
+can see why two vendors on identical 45-day terms owe on different dates.
+
+Scoped as a lens on one company's books, not multiple buying entities with separate
+books. Those are different features and were confused once; the distinction is that
+this changes who you are looking at, not whose books you are keeping.

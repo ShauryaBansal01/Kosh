@@ -1,103 +1,136 @@
 # PHASES
 
-12 days. Read only the phase you are on. Stop at every gate.
+Phases 0–10 are **complete and pushed**: the GR/IR loop, ledger core, generator with
+ground truth, AI triage with a verifier, Q&A with a query catalogue, scheduling and
+netting, accruals, payment execution, the metrics harness, the three views, and a
+CSV importer for real batches. 390 tests.
+
+What follows is the data-model extension described in `CONTEXT.md`. Read only the
+phase you are on. Stop at every gate. If a phase overruns, say so **at the gate**.
 
 ---
 
-## Phase 0 — Scaffold · Day 1 (half)
-Next.js 15 + TS strict + Tailwind + Prisma/SQLite + Vitest. Prisma schema from `ARCHITECTURE.md` §6, migrated. Scripts: `db:reset`, `gen`, `run:daily`, `run:monthly`, `metrics`, `evals`.
+## Phase 11 — Credit basis per vendor
 
-Create the folder skeleton from `ARCHITECTURE.md` §4 — empty directories only, no placeholder files.
+`Vendor.creditBasis` — `INVOICE_DATE | GRN_ACCEPTANCE`. Both are real contract terms
+in Indian B2B; hardcoding either is wrong for half the vendors.
 
-**Gate 0:** fresh clone → `npm i && npm run db:reset` succeeds · `tsc --noEmit` clean · one trivial test passes.
+```
+creditDueDate = (creditBasis === GRN_ACCEPTANCE
+                   ? grn.acceptanceDate
+                   : invoice.invoiceDate) + creditDays
+```
 
----
+`dualClock()` in `src/services/scheduling/payables.ts` is the only place this may be
+computed. The statutory clock is **unaffected** — it always runs from acceptance,
+so an `INVOICE_DATE` vendor can have a contractual due date *later* than their
+statutory deadline. That divergence is the clearest justification for two clocks
+existing at all.
 
-## Phase 1 — Domain core (L0) · Days 1–2
-Pure functions, zero I/O, injected clock. `money.ts` `period.ts` `doubleEntry.ts` `tolerance.ts` `discount.ts` `statutory.ts` `netting.ts`.
+**The hard part is the undetermined state.** Basis `GRN_ACCEPTANCE` with no GRN
+means the credit due date does not yet exist. It must surface as undetermined —
+never silently fall back to the invoice date, which would report a compliant plan
+for a payable whose terms have not started. `Payable.creditDueDate` is currently
+non-null; that has to give, and every reader of it has to say what it does when the
+date is absent.
 
-Nothing here may import Prisma, `fetch`, or call `new Date()`. If it needs the time, it takes it as an argument.
+Generator plants both bases, including vendors with identical `creditDays` and
+different bases so the divergence is visible.
 
-Property tests, not just examples: paise arithmetic never loses a rupee across splits; APR conversion is monotonic in days accelerated; statutory deadline derives from acceptance date and never from invoice date.
-
-**Gate 1:** all L0 tests green · a grep proves no I/O imports under `/src/domain`.
-
----
-
-## Phase 2 — Ledger core (L1) · Days 2–3
-`ledger.post()` — the sole writer. The seven steps in `ARCHITECTURE.md` §7, in one transaction.
-
-The critical one: if class is `ESTIMATE`, the auto-reversal is inserted **in the same transaction**, dated period-end + 1. Not by a later job.
-
-**Gate 2:** post 100 mixed entries → trial balance = 0 · re-post identical idempotency key → no-op, count unchanged · post to a locked period → routed forward and flagged · post an `ESTIMATE` → reversal row exists immediately · post an `EVENT` → no reversal row.
-
----
-
-## Phase 3 — Generator + ground truth · Days 3–4  ← **foundation, do not rush**
-Seeded generator: vendors (with MSME status, category, written-agreement flag), POs, GRNs with acceptance dates, invoices, discount offers.
-
-Planted labelled discrepancies. Target across 200 invoices: ~55% clean, remainder spread across every `ExceptionType`, **minimum 8 instances of each**, ~5 invoices carrying two simultaneous discrepancies.
-
-**Must include description-mismatch cases** — same item, different vendor wording — because these are what make the AI load-bearing (see `CONTEXT.md`).
-
-**Gate 3:** 200 invoices generated · discrepancy distribution table printed by type · same seed → byte-identical output · `GroundTruth` rows exist for every invoice.
+**Gate 11:** a `GRN_ACCEPTANCE` vendor's due date moves when the GRN date moves and
+does not when the invoice date moves · an `INVOICE_DATE` vendor is the reverse ·
+a payable with basis `GRN_ACCEPTANCE` and no GRN reports undetermined, and the
+scheduler refuses to schedule it rather than guessing · at least 2 generated cases
+where statutory falls before contractual · `npm run metrics` unchanged on seed 42
+except where the basis genuinely moves a date.
 
 ---
 
-## Phase 4 — GR/IR loop (L2) · Day 5  ← **the spine**
-Post GRN and invoice events through `ledger.post`. Compute residual per PO line. Apply commodity tolerance bands. Classify `CLEARED` vs `STRANDED`. Aging register.
+## Phase 12 — Credit notes
 
-**Gate 4:** run the 200-batch. Report clearance rate under the default policy **plus both baselines** — exact-match-only, and approve-everything. Three numbers side by side. Then re-run under a looser policy config to prove policy drives behaviour.
+`CreditNote` — vendorId, invoiceId?, facePaise, appliedPaise, status
+(`OPEN | PARTIALLY_APPLIED | CLOSED`), receivedDate. Mirrors `DebitNote`, which
+already exists with its own application table; follow that shape rather than
+inventing a second one.
 
----
+A credit note reduces what is owed. `Payable.netAmountPaise` already exists and is
+already recomputed for debit notes — this is the other half of that recompute, not
+a new mechanism.
 
-## Phase 5 — AI triage · Days 6–7  ← **where the AI earns its place**
-`evidence.ts` (deterministic bundling) → `triage-agent.ts` (structured output only) → `verifier.ts` (zero LLM) → `applier.ts` (posts via ledger core).
+**Mutation only while `SCHEDULED` (D10).** The payment idempotency key derives from
+the net amount, so re-netting a payable in flight leaves the key describing a figure
+that no longer exists — the direct route to a double payment. A note arriving
+against a non-`SCHEDULED` payable queues against the vendor's next one.
 
-The verifier independently recomputes every figure in the model's rationale. Disagreement rejects and logs a defect. Rejected proposals still route to the human queue.
-
-**Gate 5:** confusion matrix of proposed type vs planted type · per-type precision and recall · auto-apply rate · **confidence calibration table** (is the 0.9 bucket ~90% right?) · the list of misclassifications, not just the score.
-
----
-
-## Phase 6 — Accrual engine (L3) · Day 8
-Daily and monthly runners. Single-owner partitioning, per-source watermarks advanced in the same transaction as the post. Monthly sweep, trial balance, period lock.
-
-Weekly cadence only if Phase 5 finished early — otherwise fold into daily.
-
-**Gate 6:** run daily 30× over a synthetic month → trial balance = 0 throughout · run any job twice → identical ledger state · skip three days then run → three separate entries, per-day amortisation correct · month close blocked when trial balance ≠ 0.
+**Gate 12:** a credit note re-nets a `SCHEDULED` payable and the ledger balances ·
+the same note against a `PAYING` payable queues instead and is visible as queued ·
+partial application leaves `PARTIALLY_APPLIED` with the remainder intact · full
+application closes it · trial balance 0 throughout.
 
 ---
 
-## Phase 7 — Scheduling + netting · Day 9
-**7a:** dual clock (creditDue vs statutoryDue from GRN acceptance), discount APR evaluation against hurdle, compliance gate that overrides optimisation.
-**7b:** debit notes and netting — overpayment reclassification to Vendor Advances 1300, application against next payable with `UNIQUE(debitNoteId, payableId)` and `Σ ≤ face`.
+## Phase 13 — Dated accrual periods
 
-**Gate 7:** discount captured + deduction preserved, in rupees, against a pay-at-credit-term baseline · 5 sampled per-invoice decisions shown with reasoning · a planted overpayment recovered end to end.
+`Period` gains `startDate` and `endDate`. The model exists with `periodKey` and
+`status`; its boundaries are still derived from the calendar by
+`src/domain/period.ts`. Making them data is what allows a period to be anything
+other than a month.
 
----
+`AccrualWatermark.cadence` already exists and is already unique per
+`[sourceType, cadence]`. Forward-only is a **rule to enforce**, not a column to add:
+retroactively moving a closed period's boundary orphans its auto-reversal date and
+breaks two trial balances, and journals are immutable so it cannot be repaired by
+editing (D11).
 
-## Phase 8 — Payment execution · Day 10  ← **CUT FIRST if behind**
-CAS claim, deterministic idempotency key, partial unique index, INDETERMINATE probe, journal only after confirmation.
-
-**Gate 8:** chaos test — inject a crash at each state transition, restart, assert exactly one payment.
-
----
-
-## Phase 9 — Q&A layer + evals · Days 10–11
-Twelve typed query functions from `ARCHITECTURE.md` §9.2. Intent → allowlisted tool → typed params → server-side arithmetic → narrate → provenance gate.
-
-`evals/questions.jsonl` — 40 golden questions, each with expected tool and expected numeric answer.
-
-**Gate 9:** tool-selection accuracy and numeric exactness over the 40 · every figure in every answer traceable to a tool result.
+**Gate 13:** period boundaries come from the row, not the calendar · a cadence
+change applies forward and is refused backward, with the refusal stating why · a
+closed period's boundaries cannot move · run daily 30× → trial balance 0 throughout ·
+run any job twice → identical ledger state.
 
 ---
 
-## Phase 10 — Metrics, UI, submission · Days 11–12
-`scripts/metrics.ts` producing one report: clearance rate, unresolved exception list, AI precision/recall, calibration, false-positive cost in ₹, accrual accuracy, discount captured, **throughput — wall clock and cost per invoice**. Every number beside its baseline.
+## Phase 14 — Vendor drill-down
 
-Three UI views only: exception queue with evidence panel, close dashboard, chat.
+Pick a company in the system, see everything about them. **Not** multiple buying
+entities with separate books — that is multi-entity, it is a different feature, and
+it is not being built (`CONTEXT.md`). The two got confused once; the distinction is
+that this view changes who you are *looking at*, not whose books you are *keeping*.
 
-README leading with the metrics table. Architecture writeup. Demo script.
+`/vendors` lists every vendor with what a controller scans for: MSME status and
+category, credit terms, how much is open, how much is stranded in exceptions, and
+whether any statutory deadline is close. `/vendors/[id]` is the drill-down:
 
-**Gate 10:** `npm run metrics` regenerates every number in the README from a fresh DB.
+- **Terms** — credit days and basis (Phase 11), written agreement, MSME category,
+  hurdle override. The basis matters here: it is the only screen where a reader can
+  see why two vendors on 45 days have different due dates.
+- **Orders and receipts** — POs with their lines, each showing ordered against
+  received, and the orders with no GRN at all.
+- **Invoices** — every one, cleared and stranded alike, with residual and the
+  exceptions raised against it. This is also the answer to "where do I browse all
+  invoices", which today has no page.
+- **Money** — payables with both clocks, what is scheduled, what is undetermined,
+  settlements, and credit and debit notes with what remains unapplied (Phase 12).
+- **Exposure** — total open, total stranded, and the earliest statutory deadline.
+
+It reads. It decides nothing, writes nothing, and posts nothing — every figure comes
+from the same services the report uses, so a number here that disagrees with
+`npm run metrics` is a bug in one of them rather than a second opinion.
+
+Depends on 11 and 12 for the terms and notes panels; the rest can be built before
+them and will simply show less.
+
+**Gate 14:** every vendor in the batch reachable and rendering · totals per vendor
+re-sum to the batch totals `npm run metrics` prints · a vendor with no invoices, no
+GRN, or no exceptions renders rather than erroring · the page reads no `GroundTruth`
+and posts no journal.
+
+---
+
+## After each phase
+
+`npx tsc --noEmit` · `npx vitest run` · `npm run metrics` regenerates seed 42
+unchanged, or the change is explained and expected. Then `docs/DECISIONS.md` gains
+an entry for anything non-obvious.
+
+**Never cut:** ground-truth labels, the verifier, the metrics harness. Those three
+are the submission.

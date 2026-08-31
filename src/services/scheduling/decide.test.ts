@@ -25,6 +25,7 @@ const input = (over: Partial<ScheduleInput> = {}): ScheduleInput => ({
     vendorId: "v1",
     invoiceDate: utc("2026-06-01"),
     creditDays: 60,
+    creditBasis: "INVOICE_DATE",
     totalPaise: 10_00_000,
     acceptanceDate: null,
     vendor: notCovered,
@@ -42,6 +43,7 @@ describe("dualClock", () => {
       vendorId: "v1",
       invoiceDate: utc("2026-06-22"),
       creditDays: 60,
+    creditBasis: "INVOICE_DATE",
       totalPaise: 1_000,
       acceptanceDate: utc("2026-06-01"),
       vendor: micro,
@@ -57,6 +59,7 @@ describe("dualClock", () => {
       vendorId: "v1",
       invoiceDate: utc("2026-06-01"),
       creditDays: 60,
+    creditBasis: "INVOICE_DATE",
       totalPaise: 1_000,
       acceptanceDate: utc("2026-06-01"),
       vendor: micro,
@@ -71,6 +74,7 @@ describe("dualClock", () => {
       vendorId: "v1",
       invoiceDate: utc("2026-06-01"),
       creditDays: 30,
+    creditBasis: "INVOICE_DATE",
       totalPaise: 1_000,
       acceptanceDate: utc("2026-06-01"),
       vendor: notCovered,
@@ -86,6 +90,7 @@ describe("dualClock", () => {
       vendorId: "v1",
       invoiceDate: utc("2026-06-01"),
       creditDays: 30,
+    creditBasis: "INVOICE_DATE",
       totalPaise: 1_000,
       acceptanceDate: null,
       vendor: micro,
@@ -140,6 +145,7 @@ describe("decide · compliance overrides yield", () => {
     vendorId: "v1",
     invoiceDate: utc("2026-06-01"),
     creditDays: 60,
+    creditBasis: "INVOICE_DATE",
     totalPaise: 10_00_000,
     acceptanceDate: utc("2026-06-01"),
     vendor: micro, // statutory due 16 June
@@ -187,8 +193,10 @@ describe("decide · compliance overrides yield", () => {
       const decision = decide(
         input({ clock, offer: { discountBps, payWithinDays: 40, expiresOn: utc("2026-07-11") } }),
       );
+      // This clock is determined, so a null pay date here would itself be the bug.
+      expect.soft(decision.payDate, `${discountBps}bps`).not.toBeNull();
       expect
-        .soft(decision.payDate.getTime(), `${discountBps}bps`)
+        .soft(decision.payDate?.getTime(), `${discountBps}bps`)
         .toBeLessThanOrEqual(clock.statutoryDueDate!.getTime());
     }
   });

@@ -23,6 +23,7 @@ import {
   type SkuSpec,
 } from "./catalogue";
 import { makeRng, type Rng } from "./rng";
+import { buildStatement } from "./statement";
 import type {
   Dataset,
   DiscountOfferRow,
@@ -162,6 +163,7 @@ export function generate(seed: number, options: GenerateOptions = {}): Dataset {
     name: spec.name,
     gstin: gstinFor(spec, index),
     creditDays: spec.creditDays,
+    creditBasis: spec.creditBasis,
     msmeStatus: spec.msmeStatus,
     msmeCategory: spec.msmeCategory,
     hasWrittenAgreement: spec.hasWrittenAgreement,
@@ -636,8 +638,14 @@ export function generate(seed: number, options: GenerateOptions = {}): Dataset {
     });
   });
 
+  // The statement is derived from the settlements, so it is built last and from
+  // the same rng — a different seed produces a different set of planted breaks.
+  const statement = buildStatement(settlements, rng);
+
   return {
     seed,
+    bankLines: statement.bankLines,
+    bankGroundTruth: statement.bankGroundTruth,
     vendors,
     purchaseOrders,
     poLines,

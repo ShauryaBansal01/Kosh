@@ -1,15 +1,24 @@
 # Kosh
 
-**An agent that reconciles goods-received against invoices across a 200-record batch, clears 55% autonomously, and publishes the 90 cases it could not.**
+**An agent that closes the accounts-payable loop end to end: it reconciles goods-received against invoices, clears 55% of a 200-invoice batch autonomously, then reconciles the bank statement against what it paid — and publishes every case it could not resolve.**
 
-Razorpay Buildathon, Track 04. One finance-ops loop — GR/IR reconciliation — closed end to end, with every number reported beside the baseline it should be read against.
+Razorpay Buildathon, Track 04. **Two reconciliations, both measured against baselines**, with a double-entry accrual engine underneath them:
 
-The track's own framing is that **verification capacity, not generation speed, is the bottleneck**. This is built as a direct answer to that: the model proposes, a deterministic verifier recomputes, and a deterministic applier posts. There is no code path from model output to journal entry.
+| loop | what it proves | cleared automatically | published unresolved |
+|---|---|---:|---:|
+| **GR/IR** | the invoice agreed with the goods | **55.0%** of 200 invoices | 90 exceptions |
+| **Bank** | the money agreed with the invoice | **81.8%** of 66 statement lines | 15 breaks |
+
+The second exists because the first is not enough. A system can forecast cash, schedule a payment and execute it while never establishing that the money actually left — a payment run is a claim, and a bank statement is the evidence.
+
+The track's own framing is that **verification capacity, not generation speed, is the bottleneck**. This is built as a direct answer: the model proposes, a deterministic verifier recomputes, and a deterministic applier posts. There is no code path from model output to journal entry.
+
+**Scope, stated up front.** This is the purchase-to-pay side of a ledger, done completely — not a general ERP. There is no receivables cycle, no revenue recognition and no depreciation, and the accounts for them sit unused in the chart rather than half-filled. What is here is closed end to end and measured; what is not here is named in *Deliberate simplifications* below rather than left for a reviewer to discover.
 
 ```bash
 npm i && npm run metrics          # regenerates every number below from a clean database
 npm run metrics -- --with-ai      # also re-runs AI triage + evals live (~16 min, needs GEMINI_API_KEY)
-npm run dev                       # three views: exceptions, close, ask
+npm run dev                       # vendors, exceptions, close, ask
 ```
 
 ---
@@ -35,6 +44,28 @@ exception precision/recall   100% / 100%   (seed 42; see the seed sweep below)
 ```
 
 **The 90 unresolved exceptions are published in full** in the exception queue and in `npm run metrics` output. A count without the list is the easy half of the question.
+
+## The second loop — bank reconciliation
+
+The books say 60 payments went out. The statement has 66 lines. Reconciling the two is what turns "we paid it" into "the money left".
+
+| policy | matched | match rate | wrongly matched | recall |
+|---|---:|---:|---:|---:|
+| **default** | **54** | **81.8%** | **0** | **100%** |
+| amount-only baseline | 54 | 81.8% | 0 | 100% |
+
+**The baseline ties, and that is reported rather than engineered away.** Every settlement in this batch has a distinct amount, so pairing on rupees alone never meets the ambiguity it would mishandle. What differs is *confidence*: the default knows 46 of them from the provider's own reference — identity, not coincidence — while the baseline infers all 54 from matching numbers. Planting amount collisions purely so the baseline loses would be writing the exam to suit the answer (D67).
+
+```
+BANK_FEE            4      MISSING_FROM_BANK   3
+DUPLICATE_PAYMENT   2      PARTIAL_PAYMENT     3
+UNEXPECTED_DEBIT    3
+
+money out with no invoice behind it   ₹1,52,556
+23 planted breaks: 15 reported as exceptions, 8 absorbed by the matcher
+```
+
+That last line is the distinction the first version of the scorer got wrong. A timing difference the matcher reconciles *through* is the matcher working, not a miss — scoring it as one reported 65.2% recall for succeeding.
 
 ---
 
@@ -245,12 +276,13 @@ Each of these is a test that fails the build, not a convention:
 | a spent daily quota is not retried | the two kinds of 429 are told apart by quota name, tested on both real bodies |
 | exactly one payment after a crash | chaos test at all five state transitions, counted at the provider |
 
-**390 tests**, including property tests (money never loses a rupee across splits), a chaos suite, and structural guards.
+**417 tests**, including property tests (money never loses a rupee across splits), a chaos suite, and structural guards.
 
 ---
 
 ## Deliberate simplifications — stated, not hidden
 
+- **This is the purchase-to-pay side of a ledger, not a general one.** There is no receivables cycle, no revenue recognition, no depreciation and no provisions. Accounts 1400, 4000, 5000, 5200 and 5300 exist in the chart and carry **zero postings** — left unused rather than half-filled, because a half-built revenue cycle would be worth less than an honest absence. Two loops are closed and measured; the rest is named here.
 - **There is no authentication, and this runs single-tenant on localhost.** Naming it rather than implying otherwise: there is no login, no session, no tenant boundary, and no per-user authorisation anywhere. Every view is read-only against one company's books, and the one endpoint that writes nothing but *spends money* — `/api/ask`, which reaches a paid model on each call — is rate-limited to 10 requests per minute per caller with a 500-character cap, so a stuck loop cannot burn the day's quota. That limit is in-process and per-instance: it is a **cost guard, not a security control**, and the forwarded IP it keys on is spoofable. Exposing this to a network needs real auth, an entity dimension on every account, and the limit moved to Redis or the edge.
 - **No real payout was made.** The payout provider is simulated. It is modelled as an idempotent sink — the property real providers guarantee and the one the client design rests on — so a client that pays twice cannot pass the chaos test. Real Razorpay adds auth, webhooks and settlement timing.
 - **The batch is synthetic**, with planted and labelled discrepancies. That is what makes the clearance rate measurable at all. The governing rule is *no unlabelled deviation*: every difference between order, receipt and invoice is either recorded in ground truth or does not exist. The batch is consequently cleaner than reality.
@@ -282,7 +314,7 @@ npm run metrics                   # ~30s, deterministic pipeline, no API calls
 npm run metrics -- --with-ai      # adds live triage + evals, ~16 min
 npm run robustness                # same code on three unseen seeds, no API calls
 npm run import -- data/sample --dry-run   # validate a real batch, write nothing
-npm test                          # 390 tests
+npm test                          # 417 tests
 ```
 
 Measured on a full `--with-ai` run:

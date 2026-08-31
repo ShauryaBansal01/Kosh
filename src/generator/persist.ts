@@ -12,6 +12,11 @@ import type { Dataset } from "./types";
 /** Reverse dependency order — children before the rows they point at. */
 async function clear(db: PrismaClient): Promise<void> {
   await db.groundTruth.deleteMany();
+  // Before settlements: a bank line references one, and a stale statement left
+  // behind would reconcile against the next batch and match nothing.
+  await db.bankException.deleteMany();
+  await db.bankGroundTruth.deleteMany();
+  await db.bankLine.deleteMany();
   await db.debitNoteApplication.deleteMany();
   await db.debitNote.deleteMany();
   await db.settlement.deleteMany();
@@ -103,6 +108,18 @@ export async function persist(db: PrismaClient, dataset: Dataset): Promise<void>
       settledOn: new Date(settlement.settledOn),
       providerRef: settlement.providerRef,
     })),
+  });
+
+  await db.bankLine.createMany({
+    data: dataset.bankLines.map((line) => ({
+      ...line,
+      valueDate: new Date(line.valueDate),
+      status: "UNMATCHED" as const,
+    })),
+  });
+
+  await db.bankGroundTruth.createMany({
+    data: dataset.bankGroundTruth.map((row) => ({ ...row })),
   });
 
   await db.groundTruth.createMany({

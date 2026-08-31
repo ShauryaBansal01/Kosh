@@ -9,12 +9,20 @@ const rupees = (paise: number) =>
   `₹${(paise / 100).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 
 export default async function Close() {
-  const [tb, june, aging, periods, estimates] = await Promise.all([
+  const [tb, june, aging, periods, estimates, undetermined] = await Promise.all([
     trialBalance(db),
     trialBalance(db, { asOf: new Date("2026-06-30T00:00:00.000Z") }),
     grIrAging(db, AS_OF),
     db.period.findMany({ orderBy: { periodKey: "asc" } }),
     db.journalEntry.count({ where: { accrualClass: "ESTIMATE", reversalOfId: null } }),
+    // Payables whose credit term runs from goods acceptance where nothing has
+    // been accepted. They have no due date and are not in any payment plan, so a
+    // close dashboard that omits them shows a schedule that looks complete.
+    db.payable.findMany({
+      where: { creditDueDate: null },
+      include: { invoice: { include: { vendor: true, exceptions: true } } },
+      orderBy: { id: "asc" },
+    }),
   ]);
 
   const accruedJune = Math.abs(june.rows.find((r) => r.accountCode === "2200")?.balancePaise ?? 0);
@@ -23,6 +31,39 @@ export default async function Close() {
   return (
     <div className="space-y-8">
       <h1 className="text-2xl font-semibold">Close dashboard</h1>
+
+      {undetermined.length > 0 && (
+        <section className="rounded-lg border border-amber-900 bg-amber-950/20 p-5">
+          <div className="flex items-baseline justify-between">
+            <h2 className="text-sm uppercase tracking-wide text-amber-400">
+              Credit term undetermined
+            </h2>
+            <span className="text-sm text-amber-400">
+              {undetermined.length} payable{undetermined.length === 1 ? "" : "s"} blocked
+            </span>
+          </div>
+          <p className="mt-2 max-w-3xl text-xs leading-relaxed text-neutral-400">
+            These vendors&apos; credit terms run from goods acceptance, and nothing has been
+            accepted — so the term has not started and there is no due date to schedule
+            against. They are <span className="text-neutral-200">blocked, not scheduled</span>,
+            and carry no invented date. Every one already sits in the exception queue as a
+            missing receipt or missing order, which is the same fact seen from the
+            reconciliation side.
+          </p>
+          <ul className="mt-3 space-y-1 text-xs">
+            {undetermined.map((payable) => (
+              <li key={payable.id} className="flex flex-wrap items-center gap-3">
+                <span className="font-mono text-neutral-500">{payable.invoiceId}</span>
+                <span className="text-neutral-300">{payable.invoice.vendor.name}</span>
+                <span className="text-neutral-600">{rupees(payable.amountPaise)}</span>
+                <span className="text-amber-400">
+                  {payable.invoice.exceptions.map((e) => e.type).join(", ") || "no exception"}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <section className="rounded-lg border border-neutral-800 p-5">
         <div className="flex items-baseline justify-between">

@@ -25,6 +25,9 @@ import { deductionAtRisk } from "../src/services/scheduling/decide";
 import { getDisbursableCapacity, OPERATING_BUFFER_PAISE } from "../src/ai/catalogue/cash";
 import { scoreEvaluation, type PlantedLabel, type PolicyScore } from "./score";
 import { scoreForecast } from "./score-cash";
+import { scoreReconciliation, type PlantedBreak } from "./score-bank";
+import { AMOUNT_ONLY_POLICY, DEFAULT_BANK_POLICY } from "../src/services/bank/match";
+import { loadBankBatch, reconcileBatch } from "../src/services/bank/run";
 import { scoreFromRegister } from "./readback";
 
 const REPO = join(import.meta.dirname, "..");
@@ -89,6 +92,7 @@ async function main(): Promise<void> {
   }
   timings["run:grir"] = run("run:grir");
   timings["run:schedule"] = run("run:schedule");
+  timings["run:bank"] = run("run:bank");
   timings["run:daily"] = run("run:daily");
   timings["run:monthly"] = run("run:monthly");
   if (withAi) {
@@ -243,6 +247,24 @@ async function main(): Promise<void> {
 
   console.log(row("MSME payables scheduled compliant", `${compliant.length}/${msme.length}`, "gate forces it (P7)"));
   console.log(row("deduction protected", rupees(compliant.reduce((s, p) => s + deductionAtRisk(p.amountPaise), 0))));
+
+  // Payables whose credit term runs from goods acceptance, where nothing has been
+  // accepted. Reported rather than folded into a scheduled count, because a plan
+  // that silently omits them reads as complete when it is waiting on a receipt.
+  const undetermined = await db.payable.findMany({
+    where: { creditDueDate: null },
+    include: { invoice: { include: { exceptions: true } } },
+  });
+  const routed = undetermined.filter((p) => p.invoice.exceptions.length > 0).length;
+  console.log(
+    row(
+      "credit term undetermined",
+      String(undetermined.length),
+      undetermined.length === 0
+        ? ""
+        : `${routed} already in the exception queue`,
+    ),
+  );
   console.log(row("overpayments recovered", String(notes.length), rupees(notes.reduce((s, n) => s + n.facePaise, 0))));
   console.log(row("advances applied", String(applications.length), rupees(applications.reduce((s, a) => s + a.amountPaise, 0))));
 
@@ -270,6 +292,65 @@ async function main(): Promise<void> {
     console.log("  cannot read \"more than 30 days\" and produce minDays: 31. \"answered\" is what");
     console.log("  survived the provenance gate — the baseline never narrates, so it has none.");
   }
+
+  console.log("\n" + "═".repeat(74));
+  console.log("  BANK RECONCILIATION — the statement against the books");
+  console.log("═".repeat(74));
+
+  const bankBatch = await loadBankBatch(db);
+  const plantedBreaks: PlantedBreak[] = (await db.bankGroundTruth.findMany()).map((r) => ({
+    statementRef: r.statementRef,
+    settlementId: r.settlementId,
+    plantedType: r.plantedType,
+  }));
+  const amountByRef = new Map(bankBatch.lines.map((l) => [l.statementRef, l.amountPaise]));
+  const bankScores = [DEFAULT_BANK_POLICY, AMOUNT_ONLY_POLICY].map((policy) =>
+    scoreReconciliation(reconcileBatch(bankBatch, policy), plantedBreaks, amountByRef),
+  );
+  const bank = bankScores[0]!;
+  const bankScored = (value: string) => (bank.plantedBreaks === 0 ? "—" : value);
+
+  console.log(
+    `  ${"policy".padEnd(18)}${"matched".padStart(10)}${"match rate".padStart(13)}${"wrongly matched".padStart(18)}${"recall".padStart(9)}`,
+  );
+  for (const score of bankScores) {
+    console.log(
+      `  ${score.policy.padEnd(18)}${String(score.matched).padStart(10)}` +
+        `${ratio(score.matchRate).padStart(13)}` +
+        `${bankScored(String(score.wronglyMatched)).padStart(18)}` +
+        `${ratio(score.recall).padStart(9)}`,
+    );
+  }
+  console.log("");
+  console.log(row("breaks published in full", String(bank.breaksRaised)));
+  console.log(
+    row(
+      "planted breaks reported",
+      bankScored(`${bank.reported}/${bank.plantedBreaks}`),
+      bank.plantedBreaks === 0 ? "" : `${bank.absorbed} absorbed by matching`,
+    ),
+  );
+  console.log(row("break precision / recall", `${ratio(bank.precision)} / ${ratio(bank.recall)}`));
+  console.log(
+    row(
+      "matched on the provider ref",
+      String(bank.byBasis["REFERENCE"] ?? 0),
+      "identity, not coincidence",
+    ),
+  );
+
+  const bankExposure = await db.bankException.aggregate({
+    where: { type: { in: ["UNEXPECTED_DEBIT", "DUPLICATE_PAYMENT"] } },
+    _sum: { amountPaise: true },
+  });
+  console.log(row("money out with no invoice behind it", rupees(bankExposure._sum.amountPaise ?? 0)));
+
+  console.log("");
+  console.log("  The baseline ties on count here, and that is stated rather than engineered");
+  console.log("  away: every settlement in this batch has a distinct amount, so pairing on");
+  console.log("  rupees alone never meets the ambiguity it mishandles. What differs is");
+  console.log("  confidence — the default knows most of them from the provider's own");
+  console.log("  reference; the baseline infers every one from coincidence.");
 
   console.log("\n" + "═".repeat(74));
   console.log("  CASH POSITION — forecast against what actually left the bank");

@@ -390,3 +390,32 @@ describe("referential integrity", () => {
     }
   });
 });
+
+describe("credit basis is planted, not incidental", () => {
+  const dataset = generate(42);
+
+  test("both bases appear in the batch", () => {
+    const bases = new Set(dataset.vendors.map((v) => v.creditBasis));
+    expect(bases).toEqual(new Set(["INVOICE_DATE", "GRN_ACCEPTANCE"]));
+  });
+
+  test("vendors share credit days across different bases", () => {
+    // The point of the field is that two vendors on identical terms can owe on
+    // different dates. That is invisible unless the data contains the pair, so
+    // the pairing is planted rather than left to the draw (D76).
+    const byDays = new Map<number, Set<string>>();
+    for (const vendor of dataset.vendors) {
+      const seen = byDays.get(vendor.creditDays) ?? new Set<string>();
+      seen.add(vendor.creditBasis);
+      byDays.set(vendor.creditDays, seen);
+    }
+    const mixed = [...byDays.values()].filter((seen) => seen.size > 1);
+    expect(mixed.length).toBeGreaterThanOrEqual(3);
+  });
+
+  test("the same seed still produces the same bases", () => {
+    expect(generate(42).vendors.map((v) => v.creditBasis)).toEqual(
+      dataset.vendors.map((v) => v.creditBasis),
+    );
+  });
+});

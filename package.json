@@ -18,6 +18,7 @@
     "metrics": "tsx scripts/metrics.ts",
     "evals": "tsx scripts/evals.ts",
     "run:grir": "tsx scripts/grir.ts",
+    "run:bank": "tsx scripts/bank.ts",
     "run:triage": "tsx scripts/triage.ts",
     "run:schedule": "tsx scripts/schedule.ts",
     "robustness": "tsx scripts/robustness.ts"

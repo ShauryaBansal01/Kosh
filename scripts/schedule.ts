@@ -80,10 +80,26 @@ async function main(): Promise<void> {
     decisions.find((d) => !d.statutoryBinds && d.offerAprBps === null),
   ].filter((d): d is NonNullable<typeof d> => d !== undefined);
 
+  const day = (date: Date | null) => (date === null ? "undetermined" : date.toISOString().slice(0, 10));
+
   for (const decision of sample) {
     console.log(`    ${decision.payableId}`);
-    console.log(`      pay ${decision.payDate.toISOString().slice(0, 10)} (baseline ${decision.baselinePayDate.toISOString().slice(0, 10)})`);
+    console.log(`      pay ${day(decision.payDate)} (baseline ${day(decision.baselinePayDate)})`);
     console.log(`      ${decision.reason}`);
+  }
+
+  // Payables whose credit term has not started. Reported as its own line rather
+  // than folded into "not scheduled", because the reason matters: these are
+  // waiting on a goods receipt, not on a decision (DECISIONS D76).
+  const undetermined = decisions.filter((d) => d.payDate === null);
+  console.log(`
+  Credit term undetermined                    ${undetermined.length}`);
+  if (undetermined.length > 0) {
+    console.log(`    blocked, not scheduled — awaiting goods acceptance`);
+    for (const decision of undetermined.slice(0, 5)) {
+      console.log(`      ${decision.payableId}`);
+    }
+    if (undetermined.length > 5) console.log(`      …and ${undetermined.length - 5} more`);
   }
 
   console.log(`\n  Overpayment recovery`);

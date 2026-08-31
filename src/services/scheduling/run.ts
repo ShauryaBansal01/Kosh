@@ -15,7 +15,7 @@ import {
   type SettlementRecord,
 } from "../netting/overpayment";
 import { decide, DEFAULT_HURDLE_BPS, type ScheduleDecision } from "./decide";
-import { dualClock } from "./payables";
+import { clockFrom, dualClock } from "./payables";
 import type { PrismaClient } from "../../generated/prisma/client";
 
 export type ScheduleRun = {
@@ -49,6 +49,7 @@ export async function createPayables(db: PrismaClient): Promise<number> {
       vendorId: invoice.vendorId,
       invoiceDate: invoice.invoiceDate,
       creditDays: invoice.creditDays,
+      creditBasis: invoice.vendor.creditBasis,
       totalPaise: invoice.totalPaise,
       acceptanceDate,
       vendor: {
@@ -92,18 +93,10 @@ export async function schedulePayables(db: PrismaClient): Promise<ScheduleDecisi
       payableId: payable.id,
       amountPaise: payable.amountPaise,
       invoiceDate: payable.invoice.invoiceDate,
-      clock: {
-        creditDueDate: payable.creditDueDate,
-        statutoryDueDate: payable.statutoryDueDate,
-        latestLegalPayDate:
-          payable.statutoryDueDate !== null &&
-          payable.statutoryDueDate.getTime() < payable.creditDueDate.getTime()
-            ? payable.statutoryDueDate
-            : payable.creditDueDate,
-        statutoryBinds:
-          payable.statutoryDueDate !== null &&
-          payable.statutoryDueDate.getTime() < payable.creditDueDate.getTime(),
-      },
+      // The same derivation the invoice used, not a second copy of it. This was
+      // reimplemented inline and is now one function, so a payable read back out
+      // of the database cannot disagree with the one that went in.
+      clock: clockFrom(payable.creditDueDate, payable.statutoryDueDate),
       offer:
         offer === null
           ? null
@@ -115,9 +108,15 @@ export async function schedulePayables(db: PrismaClient): Promise<ScheduleDecisi
       hurdleBps: payable.invoice.vendor.hurdleOverrideBps ?? DEFAULT_HURDLE_BPS,
     });
 
+    // An undetermined payable is BLOCKED, not SCHEDULED, and keeps a null pay
+    // date. It stays visible and reaches a human; what it must never do is carry
+    // an invented date that reads as a plan (DECISIONS D76).
     await db.payable.update({
       where: { id: payable.id },
-      data: { scheduledPayDate: decision.payDate, status: "SCHEDULED" },
+      data: {
+        scheduledPayDate: decision.payDate,
+        status: decision.payDate === null ? "BLOCKED" : "SCHEDULED",
+      },
     });
 
     decisions.push(decision);

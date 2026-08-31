@@ -35,8 +35,9 @@ export type ScheduleInput = {
 
 export type ScheduleDecision = {
   readonly payableId: string;
-  readonly payDate: Date;
-  readonly baselinePayDate: Date;
+  /** Null when the credit term has not started — see `decide`. */
+  readonly payDate: Date | null;
+  readonly baselinePayDate: Date | null;
   readonly discountCapturedPaise: Paise;
   /** What the offer was worth but was not taken. Compliance is not free. */
   readonly discountForfeitedPaise: Paise;
@@ -51,9 +52,30 @@ const iso = (date: Date) => date.toISOString().slice(0, 10);
 export function decide(input: ScheduleInput): ScheduleDecision {
   const { clock, offer } = input;
 
+  // No credit due date means the vendor's term runs from acceptance and nothing
+  // has been accepted. There is no date to schedule against and no honest one to
+  // invent: picking the invoice date would produce a plan that looks compliant
+  // for a clock that has not started. The payable is refused, stays visible, and
+  // says why (DECISIONS D76).
+  if (clock.creditDueDate === null) {
+    return {
+      payableId: input.payableId,
+      payDate: null,
+      baselinePayDate: null,
+      discountCapturedPaise: paise(0),
+      discountForfeitedPaise: paise(0),
+      offerAprBps: null,
+      forfeitedForCompliance: false,
+      statutoryBinds: false,
+      reason:
+        "credit term runs from goods acceptance and no receipt has arrived — " +
+        "due date undetermined, not scheduled",
+    };
+  }
+
   // The baseline every figure is measured against: pay when the credit term
   // says to. Not "pay immediately", which would flatter the comparison by
-  // pretending the cash had no cost.
+  // pretending the cash had no cost. Read after the guard above, so it is a Date.
   const baselinePayDate = clock.creditDueDate;
 
   const nothingTaken = {

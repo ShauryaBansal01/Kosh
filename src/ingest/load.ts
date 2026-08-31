@@ -43,9 +43,10 @@ import {
   type Sink,
 } from "./parse";
 import type { Dataset } from "../generator/types";
-import type { MsmeCategory, PoStatus } from "../generated/prisma/enums";
+import type { CreditBasis, MsmeCategory, PoStatus } from "../generated/prisma/enums";
 
 const MSME: readonly MsmeCategory[] = ["MICRO", "SMALL", "MEDIUM", "NONE", "TRADER"];
+const CREDIT_BASIS: readonly CreditBasis[] = ["INVOICE_DATE", "GRN_ACCEPTANCE"];
 const PO_STATUS: readonly PoStatus[] = ["OPEN", "CLOSED", "EXPIRED", "CANCELLED"];
 const COMMODITIES = COMMODITY_GST.map((entry) => entry.commodity);
 
@@ -130,13 +131,20 @@ export function loadFromDirectory(dir: string): ImportResult {
     const msmeStatus = boolean(s, "msme_status", f["msme_status"] ?? "");
     const msmeCategory = oneOf(s, "msme_category", f["msme_category"] ?? "", MSME);
     const agreement = boolean(s, "has_written_agreement", f["has_written_agreement"] ?? "");
+    // Optional, because most exports will not have the column and the common
+    // convention is the invoice date. Naming it explicitly is what buys a vendor
+    // whose term runs from delivery (D76).
+    const basisRaw = f["credit_basis"] ?? "";
+    const creditBasis =
+      basisRaw === "" ? "INVOICE_DATE" : oneOf(s, "credit_basis", basisRaw, CREDIT_BASIS);
     if (
       gstin === null ||
       name === null ||
       creditDays === null ||
       msmeStatus === null ||
       msmeCategory === null ||
-      agreement === null
+      agreement === null ||
+      creditBasis === null
     ) {
       return [];
     }
@@ -153,6 +161,7 @@ export function loadFromDirectory(dir: string): ImportResult {
         name,
         gstin,
         creditDays,
+        creditBasis,
         msmeStatus,
         msmeCategory,
         hasWrittenAgreement: agreement,
@@ -496,11 +505,15 @@ export function loadFromDirectory(dir: string): ImportResult {
       grnLines,
       invoices,
       invoiceLines,
-      // Real data brings no answer key and no simulated payment history.
+      // Real data brings no answer key and no simulated payment history. A bank
+      // statement is imported separately when there is one, because it arrives
+      // on its own cycle rather than with the purchase ledger.
       discountOffers: [],
       prepaidItems: [],
       settlements: [],
+      bankLines: [],
       groundTruth: [],
+      bankGroundTruth: [],
     },
     summary: {
       vendors: vendors.length,

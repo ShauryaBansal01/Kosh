@@ -3,13 +3,20 @@
  * a pure function and `persist()` is the only thing that knows about a database.
  */
 
-import type { ExceptionType, MsmeCategory, PoStatus } from "../generated/prisma/enums";
+import type {
+  BankExceptionType,
+  CreditBasis,
+  ExceptionType,
+  MsmeCategory,
+  PoStatus,
+} from "../generated/prisma/enums";
 
 export type VendorRow = {
   readonly id: string;
   readonly name: string;
   readonly gstin: string;
   readonly creditDays: number;
+  readonly creditBasis: CreditBasis;
   readonly msmeStatus: boolean;
   readonly msmeCategory: MsmeCategory;
   readonly hasWrittenAgreement: boolean;
@@ -113,6 +120,23 @@ export type SettlementRow = {
   readonly plantedOverpayment: boolean;
 };
 
+export type BankLineRow = {
+  readonly id: string;
+  readonly statementRef: string;
+  readonly valueDate: string;
+  /** Signed. Negative is money leaving the account, as a statement reports it. */
+  readonly amountPaise: number;
+  readonly narration: string;
+  readonly settlementId: string | null;
+};
+
+export type BankGroundTruthRow = {
+  readonly id: string;
+  readonly statementRef: string | null;
+  readonly settlementId: string | null;
+  readonly plantedType: BankExceptionType;
+};
+
 export type PlantedDiscrepancy = {
   readonly type: ExceptionType;
   /** The PO line the discrepancy was planted against, where one exists. */
@@ -152,5 +176,7 @@ export type Dataset = {
   readonly discountOffers: readonly DiscountOfferRow[];
   readonly prepaidItems: readonly PrepaidItemRow[];
   readonly settlements: readonly SettlementRow[];
+  readonly bankLines: readonly BankLineRow[];
   readonly groundTruth: readonly GroundTruthRow[];
+  readonly bankGroundTruth: readonly BankGroundTruthRow[];
 };

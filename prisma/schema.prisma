@@ -20,6 +20,14 @@ enum MsmeCategory {
   TRADER
 }
 
+// Which clock the vendor's credit term runs from. Both conventions are real
+// contract terms in Indian B2B, so it is a per-vendor field rather than a global
+// rule (DECISIONS D76).
+enum CreditBasis {
+  INVOICE_DATE
+  GRN_ACCEPTANCE
+}
+
 enum PoStatus {
   OPEN
   CLOSED
@@ -118,6 +126,26 @@ enum DebitNoteStatus {
   WRITTEN_OFF
 }
 
+// Bank reconciliation runs its own exception vocabulary rather than extending
+// ExceptionType. A bank break is a different kind of disagreement from a GR/IR
+// one, and folding them together would disturb the AI triage enum, the verifier's
+// preconditions and the measured accuracy of a population these types never touch
+// (DECISIONS D77).
+enum BankExceptionType {
+  TIMING_DIFFERENCE
+  BANK_FEE
+  PARTIAL_PAYMENT
+  DUPLICATE_PAYMENT
+  UNEXPECTED_DEBIT
+  MISSING_FROM_BANK
+  AMOUNT_MISMATCH
+}
+
+enum BankLineStatus {
+  UNMATCHED
+  MATCHED
+}
+
 enum Actor {
   SYSTEM
   HUMAN
@@ -131,6 +159,7 @@ model Vendor {
   name                String
   gstin               String       @unique
   creditDays          Int
+  creditBasis         CreditBasis  @default(INVOICE_DATE)
   msmeStatus          Boolean
   msmeCategory        MsmeCategory
   hasWrittenAgreement Boolean
@@ -426,7 +455,11 @@ model Payable {
   id               String        @id @default(cuid())
   invoiceId        String        @unique
   amountPaise      Int
-  creditDueDate    DateTime
+  // Null when the vendor's credit term runs from goods acceptance and no receipt
+  // has arrived: the term has not started, so the date does not yet exist. Never
+  // defaulted to the invoice date — that would report a compliant plan for a
+  // payable whose clock is not running (DECISIONS D76).
+  creditDueDate    DateTime?
   statutoryDueDate DateTime?
   scheduledPayDate DateTime?
   netAmountPaise   Int
@@ -449,7 +482,8 @@ model Settlement {
   settledOn   DateTime
   providerRef String   @unique
 
-  payable Payable @relation(fields: [payableId], references: [id])
+  payable  Payable   @relation(fields: [payableId], references: [id])
+  bankLine BankLine?
 
   @@index([payableId])
 }
@@ -517,4 +551,51 @@ model GroundTruth {
   plantedDiscrepancies String // JSON
 
   invoice Invoice @relation(fields: [invoiceId], references: [id])
+}
+
+// ─────────────────────────── bank reconciliation ───────────────────────────
+
+/// One line as the bank reported it. Immutable: a statement is a fact about what
+/// the bank did, not a working document, so matching writes `settlementId` and
+/// nothing else ever edits the amount or the date.
+model BankLine {
+  id           String         @id @default(cuid())
+  statementRef String         @unique
+  valueDate    DateTime
+  /// Signed. Negative is money leaving the account.
+  amountPaise  Int
+  narration    String
+  settlementId String?        @unique
+  status       BankLineStatus
+
+  settlement Settlement?     @relation(fields: [settlementId], references: [id])
+  exceptions BankException[]
+
+  @@index([valueDate])
+}
+
+/// A break between the bank and the books. Either side may be the one missing,
+/// so both references are optional and at least one is always present.
+model BankException {
+  id           String            @id @default(cuid())
+  bankLineId   String?
+  settlementId String?
+  type         BankExceptionType
+  severity     Severity
+  reason       String
+  amountPaise  Int
+  resolution   Resolution        @default(UNRESOLVED)
+
+  bankLine BankLine? @relation(fields: [bankLineId], references: [id])
+
+  @@index([type])
+}
+
+/// The answer key for the statement, written by the generator and read only by
+/// /scripts. Same wall as GroundTruth: no service or agent may import it.
+model BankGroundTruth {
+  id           String            @id @default(cuid())
+  statementRef String?
+  settlementId String?
+  plantedType  BankExceptionType
 }
