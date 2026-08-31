@@ -8,9 +8,331 @@
 
 A cash balance tells you what you have. It does not tell you what you can spend, because goods accepted on 28 August with an invoice arriving 6 September are a real liability that no bank statement shows.
 
-Kosh runs a double-entry ledger with a continuous accrual engine, and closes one finance-ops loop end to end: **GR/IR reconciliation** — the clearing account where goods-received and invoice-received meet, and where every mismatch strands a balance that a controller must resolve. An AI layer triages those stranded balances; a deterministic verifier decides whether its proposals are allowed to touch the books.
+Kosh runs a double-entry ledger with a continuous accrual engine, and closes **two reconciliation loops** end to end.
 
-The headline metric is the **GR/IR clearance rate**: of N receipt-invoice pairs, what fraction cleared automatically, what required a human, and what remains unresolved.
+**GR/IR** is the clearing account where goods-received and invoice-received meet, and where every mismatch strands a balance a controller must resolve. An AI layer triages those stranded balances; a deterministic verifier decides whether its proposals may touch the books.
+
+**Bank reconciliation** is the second, and it exists because the first is not enough. A system can forecast cash, schedule a payment and execute it while never establishing that the money actually left the account. A payment run is a claim; a statement is the evidence.
+
+The headline metrics are the **GR/IR clearance rate** — of N receipt-invoice pairs, what cleared automatically, what needed a human, what remains unresolved — and the **bank match rate** beside it, each reported with the baseline it should be read against.
+
+---
+
+## System flow
+
+Every node below corresponds to code that runs. Where this diagram once described
+intent rather than implementation, the node was deleted rather than left to imply
+a feature that does not exist — the `SCOPE` box at the bottom names what is
+deliberately absent.
+
+This block is generated from [`kosh_system_flow.mermaid`](kosh_system_flow.mermaid),
+which stays the editable source. `tests/invariants/diagram-drift.test.ts` fails the
+build if the two disagree, because two copies of a diagram is two diagrams the
+moment someone edits one.
+
+```mermaid
+%% Kosh — system flow, as built.
+%%
+%% Every node here corresponds to code that runs. Where an earlier version of this
+%% diagram described intent rather than implementation — a weekly accrual cadence,
+%% statutory interest at 3x the RBI rate, an hourly settlement poll — the node has
+%% been removed rather than left to imply a feature that does not exist. What is
+%% deliberately not built is named in the SCOPE box at the bottom.
+
+flowchart TD
+
+%% ======================= L4 · SOURCES · two ways in =======================
+    subgraph SRC["L4 · Sources"]
+        S1["Synthetic generator<br/>seeded · reproducible<br/>200 invoices · 25 vendors"]
+        S2["PO · GRN · Invoice · settlements"]
+        S3["Vendor discount offers"]
+        S4["GROUND TRUTH labels<br/>/scripts only · wall enforced by test"]
+        S5["Bank statement<br/>66 lines · derived from settlements"]
+        S1 --> S2
+        S1 --> S3
+        S1 --> S4
+        S1 --> S5
+
+        S6["CSV import · npm run import<br/>7 files · business keys<br/>REAL DATA · no labels"]
+    end
+
+    S2 --> IN1
+    S6 --> IN1
+    S3 --> SC5
+    S5 --> BK1
+
+%% ======================= L4 · INGESTION =======================
+    subgraph ING["L4 · Ingestion · rupees become integer paise exactly once"]
+        IN1["Normalise · string arithmetic<br/>never parseFloat"] --> IN2{"Referential integrity<br/>+ GST rate establishable?"}
+        IN2 -->|"fail"| IN3["Refuse whole batch<br/>every problem, one pass<br/>file:line"]
+        IN2 -->|"pass"| IN4{"Invoice arithmetic<br/>self-consistent?"}
+        IN4 -->|"no"| IN5["LOADS ANYWAY<br/>detecting this is the job"]
+        IN4 -->|"yes"| IN6["Persist"]
+        IN5 --> IN6
+    end
+
+    IN6 --> LP
+
+%% ======================= L1 · LEDGER CORE =======================
+    subgraph LED["L1 · Ledger Core · ledger.post is the ONLY writer"]
+        LP["Journal proposal"] --> LP1{"Σ debits = Σ credits?"}
+        LP1 -->|"no"| LPX["Reject · invariant breach"]
+        LP1 -->|"yes"| LP2{"Target period open?"}
+        LP2 -->|"no"| LP3["Route to next open period<br/>flag late-discovered"]
+        LP2 -->|"yes"| LP4{"Idempotency key seen?"}
+        LP4 -->|"yes"| LP5["No-op · return prior entry"]
+        LP4 -->|"no"| LP6["INSERT immutable journal"]
+        LP3 --> LP6
+        LP6 --> LP7{"Class = ESTIMATE?"}
+        LP7 -->|"yes"| LP8["Insert auto-reversal<br/>SAME TRANSACTION<br/>dated period-end + 1"]
+        LP7 -->|"no · EVENT/SYSTEMATIC"| LP9["No reversal"]
+        LP8 --> LP10["Advance watermark<br/>same transaction"]
+        LP9 --> LP10
+        LP10 --> LP11["Write AuditEvent"]
+    end
+
+    LP6 --> EV
+
+%% ======================= LOOP 1 · GR/IR =======================
+    subgraph GRIR["L2 · LOOP 1 · GR/IR — did the invoice agree with the goods?"]
+        EV{"Event type"}
+        EV -->|"GRN accepted"| GR1["Dr Expense/Inventory<br/>Cr GR/IR Clearing 2100"]
+        EV -->|"Invoice received"| GR2["Dr GR/IR Clearing 2100<br/>Cr Accounts Payable 2000"]
+        GR1 --> GR3["Residual per PO line<br/>expected vs invoiced"]
+        GR2 --> GR3
+        GR3 --> GR4{"Within commodity<br/>tolerance band?"}
+        GR4 -->|"yes"| GR5["CLEARED · nets to zero<br/>55.0% of 200"]
+        GR4 -->|"no"| GR6["STRANDED · 90 published<br/>10 exception types"]
+    end
+
+    GR6 --> TR1
+    GR2 --> PB1
+
+%% ======================= L2 · AI TRIAGE =======================
+    subgraph TRI["L2 · AI Triage ★ propose · verify · apply"]
+        TR1["Deterministic evidence bundling"]
+        TR1 --> TR2["LLM · structured output only<br/>type · rationale · confidence<br/>NO db access · NO sql"]
+        TR2 --> TR3["VERIFIER · zero LLM"]
+        TR3 --> TR4{"Valid enum?"}
+        TR4 -->|"no"| TRX["Reject · log defect"]
+        TR4 -->|"yes"| TR5{"Figures present<br/>in bundle?"}
+        TR5 -->|"no"| TRX
+        TR5 -->|"yes"| TR6{"Independent recompute<br/>agrees?"}
+        TR6 -->|"no"| TRX
+        TR6 -->|"yes"| TR7{"Type precondition<br/>possible at all?"}
+        TR7 -->|"no"| TRX
+        TR7 -->|"yes"| TR10["APPLIER · deterministic<br/>22.3% auto-applied"]
+        TRX --> TR8["Human queue<br/>rejected ≠ discarded"]
+        TR8 --> TR9["Accept · amend · reject"]
+        TR9 --> TR10
+    end
+
+    TR10 --> LP
+
+%% ======================= L2 · SCHEDULING =======================
+    subgraph SCH["L2 · Scheduling · dual clock, compliance overrides yield"]
+        PB1["Payable created"] --> SC1{"Vendor creditBasis"}
+        SC1 -->|"INVOICE_DATE"| SC2["creditDueDate =<br/>invoiceDate + creditDays"]
+        SC1 -->|"GRN_ACCEPTANCE"| SC2b{"Goods accepted?"}
+        SC2b -->|"yes"| SC2c["creditDueDate =<br/>acceptanceDate + creditDays"]
+        SC2b -->|"no"| SC2x["UNDETERMINED · null<br/>BLOCKED, never scheduled<br/>no date is invented"]
+        SC3["statutoryDueDate · MSME<br/>15 or 45 days<br/>ALWAYS FROM ACCEPTANCE<br/>unaffected by basis"]
+        SC2 --> SC4["latestLegalPayDate<br/>= earlier of the two"]
+        SC2c --> SC4
+        SC3 --> SC4
+        SC4 --> SC5{"Live discount offer?"}
+        SC5 -->|"yes"| SC6["APR = d/(1−d) × 365/daysEarly"]
+        SC6 --> SC7{"APR > hurdle rate?"}
+        SC7 -->|"yes"| SC9["payDate = offer date"]
+        SC5 -->|"no"| SC11["payDate = latestLegal"]
+        SC7 -->|"no"| SC11
+        SC9 --> NET0
+        SC11 --> NET0
+    end
+
+    SC2x -.->|"root cause already published<br/>as MISSING_GRN / MISSING_PO"| GR6
+
+%% ======================= L2 · NETTING =======================
+    subgraph NTG["L2 · Netting · apply open debit notes"]
+        NET0{"Open debit notes<br/>for this vendor?"}
+        NET0 -->|"no"| NET5["netAmount = gross"]
+        NET0 -->|"yes"| NET1["CAS claim debit notes"]
+        NET1 --> NET2{"Advance ≥ payable?"}
+        NET2 -->|"yes"| NET3["Full offset · no cash moves"]
+        NET2 -->|"no"| NET4["Partial offset<br/>netAmount = gross − advance"]
+        NET3 --> NET6
+        NET4 --> NET6["DebitNoteApplication row<br/>UNIQUE(debitNoteId, payableId)<br/>Σ applications ≤ face"]
+        NET6 --> NET5
+    end
+
+    NET5 --> CMP
+
+%% ======================= COMPLIANCE GATE =======================
+    CMP{"payDate exceeds<br/>statutoryDueDate?"}
+    CMP -->|"yes"| CMP1["FORCE to statutory date<br/>forfeit the discount<br/>report deduction at risk"]
+    CMP -->|"no"| CMP2["Compliant · 66/66"]
+    CMP1 --> EX1
+    CMP2 --> EX1
+
+%% ======================= L2 · PAYMENT EXECUTION =======================
+    subgraph EXE["L2 · Payment Execution · at-least-once into idempotent sink"]
+        EX1["CAS claim<br/>UPDATE WHERE status='SCHEDULED'<br/>affected rows must = 1<br/>BLOCKED is unreachable here"]
+        EX1 --> EX2["Deterministic key<br/>sha256(payableId|date|NET amount)"]
+        EX2 --> EX3["Partial unique index<br/>one live attempt per payable"]
+        EX3 --> EX4["Submit payout · simulated"]
+        EX4 --> EX5{"Provider response"}
+        EX5 -->|"2xx"| EX6["CONFIRMED"]
+        EX5 -->|"4xx decline"| EX7["REJECTED"]
+        EX5 -->|"timeout / 5xx"| EX8["INDETERMINATE"]
+        EX8 --> EX9["PROBE by idempotency key<br/>NEVER re-send the payout"]
+        EX9 --> EX6
+        EX9 --> EX7
+        EX6 --> EX10["ledger.post<br/>Dr AP · Cr Bank<br/>ONLY after confirmation"]
+        EX10 --> EX11["PAID · Settlement row"]
+    end
+
+    EX10 --> LP
+    EX11 --> BK1
+
+%% ======================= LOOP 2 · BANK RECONCILIATION =======================
+    subgraph BNK["L2 · LOOP 2 · BANK — did the money agree with the invoice?"]
+        BK1["Statement lines vs settlements<br/>money out is negative on one side"]
+        BK1 --> BK2["Duplicate scan<br/>same amount + same day"]
+        BK2 --> BK3{"Pass 1 · provider ref<br/>in narration AND amount equal"}
+        BK3 -->|"match"| BKM["MATCHED · 81.8%<br/>46 by reference = identity"]
+        BK3 -->|"no"| BK4{"Pass 2 · amount equal<br/>within 3 days"}
+        BK4 -->|"one candidate"| BKM
+        BK4 -->|"none"| BK5{"Pass 3 · amount equal<br/>within 7 days"}
+        BK4 -->|"two or more"| BKA["AMBIGUOUS · refuse to guess<br/>becomes a break"]
+        BK5 -->|"one candidate"| BKM
+        BK5 -->|"no"| BK6["UNRECONCILED"]
+        BKA --> BK6
+        BK6 --> BK7{"Near an open settlement<br/>within 25%?"}
+        BK7 -->|"yes · short"| BKB1["PARTIAL_PAYMENT"]
+        BK7 -->|"yes · over"| BKB2["AMOUNT_MISMATCH"]
+        BK7 -->|"no · small debit"| BKB3["BANK_FEE"]
+        BK7 -->|"no · large debit"| BKB4["UNEXPECTED_DEBIT<br/>money gone, nothing behind it"]
+        BK5 -->|"settlement never appears"| BK8["Settlement with no line<br/>MISSING_FROM_BANK"]
+        BK2 -.->|"second line"| BKB5["DUPLICATE_PAYMENT"]
+    end
+
+    BKM -.-> M10
+    BKB4 -.-> M11
+    BKB5 -.-> M11
+
+%% ======================= L3 · ACCRUAL ENGINE =======================
+    subgraph ACR["L3 · Accrual Engine · single-owner + watermarks"]
+        AC0{"Cadence"}
+        AC0 -->|"DAILY"| AC1["Prepaid amortisation · SYSTEMATIC<br/>largest-remainder allocation<br/>does not reverse"]
+        AC0 -->|"MONTHLY close"| AC3["Sweep incurred-not-invoiced<br/>ESTIMATE · only class that reverses"]
+        AC1 --> AC4["ledger.post"]
+        AC3 --> AC4
+        AC4 --> AC5["Trial balance snapshot"]
+        AC5 --> AC6{"= zero?"}
+        AC6 -->|"no"| AC7["BLOCK CLOSE<br/>surface imbalance"]
+        AC6 -->|"yes"| AC8["LOCK PERIOD<br/>enforced at write layer"]
+    end
+
+    GR5 --> AC0
+    GR6 --> AC0
+    AC4 -.-> LP
+
+%% ======================= L2 · OVERPAYMENT RECOVERY =======================
+    subgraph OVP["L2 · Overpayment Recovery"]
+        REC["Scan settlements vs true liability"]
+        REC --> OV1{"paid > liability?"}
+        OV1 -->|"no"| OV2["Matched · closed"]
+        OV1 -->|"yes"| OV3{"Above materiality floor?"}
+        OV3 -->|"no"| OV4["Rounding tolerance · log only"]
+        OV3 -->|"yes"| OV5["Dr Vendor Advances 1300<br/>Cr Expense / GR/IR"]
+        OV5 --> OV6["Raise DebitNote · OPEN"]
+    end
+
+    EX11 --> REC
+    OV6 --> NET0
+    OV5 -.-> LP
+
+%% ======================= L5 · INTERFACE =======================
+    subgraph UI["L5 · Interface · reads only, decides nothing"]
+        U1["/ Overview<br/>clearance vs 3 baselines"]
+        U2["/vendors · /vendors/:id<br/>one supplier, everything<br/>the only view of creditBasis"]
+        U3["/exceptions<br/>every unresolved one, AI column"]
+        U4["/close<br/>trial balance · undetermined terms"]
+        U5["/chat → /api/ask<br/>rate-limited, 10/min"]
+    end
+
+%% ======================= L2 · Q&A LAYER =======================
+    subgraph QA["L2 · Q&A · LLM routes, ledger computes"]
+        Q1["Controller question"] --> Q3{"Maps to a catalogued<br/>query function?"}
+        Q3 -->|"no"| Q4["Decline · offer nearest"]
+        Q3 -->|"yes"| Q5["Bind typed params<br/>ALLOWLIST · no generated SQL"]
+        Q5 --> Q6["Ledger executes<br/>ALL arithmetic server-side"]
+        Q6 --> Q7["Typed result + chartHint"]
+        Q7 --> Q8["LLM narrates result only"]
+        Q8 --> Q9{"PROVENANCE GATE<br/>every figure traceable?"}
+        Q9 -->|"no"| Q10["SUPPRESS whole answer<br/>never shown with a caveat"]
+        Q9 -->|"yes"| Q11["Render chart + narrative"]
+    end
+
+    U5 --> Q1
+
+    subgraph CAT["Query catalogue · 12 typed functions"]
+        CT["getTrialBalance · getAccountBalance<br/>getGrIrAging · getPayablesSchedule<br/>getCashPosition · getCashProjection<br/>getDisbursableCapacity · getVendorExposure<br/>getAccrualAccuracy · getExpenseByAccount<br/>getDiscountOpportunities · getStatutoryExposure"]
+    end
+
+    Q5 --> CT
+    CT --> DB[("Ledger DB")]
+    LP6 --> DB
+    DB --> UI
+
+%% ======================= MEASUREMENT =======================
+    subgraph MET["Measurement ★ what is judged · every figure beside its baseline"]
+        M1["LOOP 1 · GR/IR clearance 55.0%<br/>vs exact-only 34% · approve-all 100%<br/>0 wrongly cleared · ₹0 at risk"]
+        M2["90 exceptions published by type"]
+        M3["AI 92.2% vs rules 85.6%<br/>verifier costs 4.4pt, kept"]
+        M4["Confidence calibration · 100% at ≥0.95"]
+        M6["Accrual · ESTIMATE reverses to ₹0"]
+        M7["Discount captured · deduction protected"]
+        M8["Q&A 40 golden questions<br/>97.5% routing vs 75% keyword"]
+        M9["INVARIANTS: TB=0 · single writer<br/>ground-truth wall · no I/O in domain"]
+        M10["LOOP 2 · bank match 81.8%<br/>0 wrongly matched · 15 breaks<br/>baseline TIES, published tied"]
+        M11["Money out with no invoice<br/>behind it · ₹1,52,556"]
+        M12["4 unseen seeds · 96.7–100% precision"]
+    end
+
+    GR5 -.-> M1
+    GR6 -.-> M2
+    TR10 -.-> M3
+    TR2 -.-> M4
+    AC4 -.-> M6
+    EX11 -.-> M7
+    Q11 -.-> M8
+
+    AUD["APPEND-ONLY AUDIT TRAIL<br/>actor SYSTEM | HUMAN | AI_PROPOSED<br/>reason · inputHash"]
+    LP11 -.-> AUD
+    TR10 -.-> AUD
+    EX11 -.-> AUD
+    OV6 -.-> AUD
+
+%% ======================= SCOPE =======================
+    SCOPE["NOT BUILT — named, not implied<br/>no receivables · no revenue recognition<br/>no depreciation · no provisions<br/>accounts 1400 · 4000 · 5000 · 5200 · 5300 carry ZERO postings<br/>no auth, no tenant boundary · period reopen unimplemented<br/>weekly accrual cadence folded into daily"]
+
+%% ======================= STYLING =======================
+    classDef spine fill:#0b3d2e,stroke:#1db954,stroke-width:3px,color:#ffffff
+    classDef loop2 fill:#0b2d3d,stroke:#1d9fb9,stroke-width:3px,color:#ffffff
+    classDef measure fill:#3d2e0b,stroke:#ffb020,stroke-width:3px,color:#ffffff
+    classDef guard fill:#3d0b1e,stroke:#ff4d6d,stroke-width:2px,color:#ffffff
+    classDef truth fill:#1a2f4d,stroke:#4a9eff,stroke-width:2px,color:#ffffff
+    classDef scope fill:#2a2a2a,stroke:#777777,stroke-width:2px,color:#dddddd
+
+    class EV,GR1,GR2,GR3,GR4,GR5,GR6 spine
+    class TR1,TR2,TR3,TR10 spine
+    class BK1,BK2,BK3,BK4,BK5,BKM,BK6 loop2
+    class M1,M2,M3,M4,M6,M7,M8,M9,M10,M11,M12 measure
+    class LP1,LP2,LP4,LP7,TR6,TR7,AC6,CMP,Q9,EX9,OV3,SC2b,BKA,BK7 guard
+    class S4,AUD truth
+    class SCOPE scope
+```
 
 ---
 
